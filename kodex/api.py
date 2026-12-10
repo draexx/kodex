@@ -1,4 +1,4 @@
-"""Blueprint con todos los endpoints de la API de EVA."""
+"""Blueprint con todos los endpoints de la API de KODEX."""
 import os
 import time
 import hmac

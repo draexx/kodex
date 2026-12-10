@@ -1,5 +1,5 @@
-"""Entry point de EVA. Uso: gunicorn app:app / flask --app app run"""
-from eva import create_app
+"""Entry point de KODEX. Uso: gunicorn app:app / flask --app app run"""
+from kodex import create_app
 
 app = create_app()
 

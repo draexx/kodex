@@ -1,4 +1,4 @@
-# Permite `import app` / `import eva` al correr pytest desde la raiz
+# Permite `import app` / `import kodex` al correr pytest desde la raiz
 import os
 import sys
 

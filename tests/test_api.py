@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from eva import storage
+from kodex import storage
 from app import app
 
 

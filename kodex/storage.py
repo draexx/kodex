@@ -1,5 +1,5 @@
 """
-Capa de almacenamiento para EVA.
+Capa de almacenamiento para KODEX.
 
 Dos backends transparentes:
 - JSON: archivos locales (desarrollo, tests). Activo por defecto.

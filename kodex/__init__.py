@@ -1,5 +1,6 @@
-"""EVA - Evaluación Virtual Automatizada.
+"""KODEX - Knowledge & Online Dev Evaluation.
 
+Sistema de evaluación de código para cursos de informática.
 App factory de Flask. Entry point: app.py (raiz) -> create_app().
 """
 import os

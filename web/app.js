@@ -5,7 +5,7 @@
 const _isLocalDev = location.protocol === 'file:' ||
     (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '5000');
 const API_URL = window.API_URL || (_isLocalDev ? 'http://127.0.0.1:5000' : '');
-const SESSION_KEY = 'eva_session';
+const SESSION_KEY = 'kodex_session';
 
 function escapeHtml(text) {
     const div = document.createElement('div');

@@ -1,10 +1,8 @@
-# EVA — Evaluación Virtual Automatizada
+# KODEX — Knowledge & Online Dev Evaluation
 
-API REST + frontend para sistemas de evaluación de estudiantes.
+API REST + frontend para evaluación automatizada de exámenes de programación.
 Backend: Flask + SQLAlchemy. Almacenamiento dual: JSON local (dev/tests) o
 PostgreSQL (producción, ej. Neon).
-
-> Nombre tentativa: **EVA** — Evaluación Virtual Automatizada.
 
 ## Características
 
@@ -27,7 +25,7 @@ cp data/students.json.example data/students.json   # complétala con tus estudia
 python app.py                     # sirve API + frontend en http://127.0.0.1:5000
 ```
 
-La primera vez que arranca, EVA genera un `token` aleatorio para cada
+La primera vez que arranca, KODEX genera un `token` aleatorio para cada
 estudiante que no tenga uno y lo guarda en `students.json`. Esos tokens son
 los que los estudiantes usan para ingresar.
 
@@ -90,9 +88,9 @@ Los tests usan un storage JSON aislado en tmp — no requieren base de datos.
 
 ```
 app.py               # Entry point: gunicorn app:app / flask --app app run
-eva/                 # Paquete principal
+kodex/               # Paquete principal
 ├── __init__.py      # create_app() (app factory), CORS, Swagger, estáticos
-eva/api.py           # Blueprint: /auth /students /questions /submit /grade
+├── api.py           # Blueprint: /auth /students /questions /submit /grade
 └── storage.py       # Capa de almacenamiento JSON / PostgreSQL
 web/                 # Frontend estático (servido por Flask en producción)
 ├── index.html
