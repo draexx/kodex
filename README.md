@@ -1,8 +1,8 @@
-# KODEX — Knowledge & Online Dev Evaluation
+# KODEX — Automated Code & Knowledge Evaluation System
 
-API REST + frontend para evaluación automatizada de exámenes de programación.
+API REST + frontend para sistemas de evaluación de estudiantes.
 Backend: Flask + SQLAlchemy. Almacenamiento dual: JSON local (dev/tests) o
-PostgreSQL (producción, ej. Neon).
+PostgreSQL (producción en Neon).
 
 ## Características
 

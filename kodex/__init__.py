@@ -1,6 +1,6 @@
-"""KODEX - Knowledge & Online Dev Evaluation.
+"""KODEX - Automated Code & Knowledge Evaluation System.
 
-Sistema de evaluación de código para cursos de informática.
+Sistema de evaluación automatizada para cursos de informática.
 App factory de Flask. Entry point: app.py (raiz) -> create_app().
 """
 import os
