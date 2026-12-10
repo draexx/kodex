@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: eva-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 60
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: FLASK_DEBUG
+        value: "0"
+      # ROSTER_JSON permite definir estudiantes sin archivo (opcional).
+      # También puedes subir students.json como secret file de Render.
+      - key: ROSTER_JSON
+        sync: false

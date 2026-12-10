@@ -1,213 +1,112 @@
-# Sistema de Evaluación - API REST
+# EVA — Evaluación Virtual Automatizada
 
-Este proyecto implementa una API REST para un sistema de evaluación de estudiantes en Python utilizando Flask.
+API REST + frontend para sistemas de evaluación de estudiantes.
+Backend: Flask + SQLAlchemy. Almacenamiento dual: JSON local (dev/tests) o
+PostgreSQL (producción, ej. Neon).
+
+> Nombre tentativa: **EVA** — Evaluación Virtual Automatizada.
 
 ## Características
 
-- Gestión de estudiantes
-- Sistema de preguntas teóricas y prácticas
-- Evaluación automática de respuestas
-- Almacenamiento de respuestas en JSON
-- Interfaz web para estudiantes
-- Documentación interactiva con Swagger
+- Autenticación por token por estudiante (`/auth`)
+- Envío de respuestas en lote con validación estricta
+- Calificación automática de preguntas de texto por palabras clave
+- Preguntas de programación quedan pendientes de revisión manual
+- Las claves de respuesta nunca se exponen a los estudiantes
+- Panel Swagger en `/docs`
+- Persistencia en PostgreSQL (Neon) o JSON local
 
-## Requisitos
+## Setup local (modo JSON, sin base de datos)
 
-- Python 3.x
-- Flask
-- Flask-CORS
-- Flasgger (para documentación Swagger)
-
-## Instalación
-
-1. Clona el repositorio:
 ```bash
-git clone https://github.com/draexx/sistema-evaluacion-api.git
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python init_questions.py          # crea data/questions_data.json
+cp data/students.json.example data/students.json   # complétala con tus estudiantes
+python app.py                     # sirve API + frontend en http://127.0.0.1:5000
 ```
 
-2. Instala las dependencias:
+La primera vez que arranca, EVA genera un `token` aleatorio para cada
+estudiante que no tenga uno y lo guarda en `students.json`. Esos tokens son
+los que los estudiantes usan para ingresar.
+
+## Setup con PostgreSQL (Neon u otro)
+
 ```bash
-pip3 install flask flask-cors flasgger
+export DATABASE_URL="postgresql://user:pass@host/dbname?sslmode=require"
+export ADMIN_TOKEN="tu-token-de-profesor"
+python app.py
 ```
-3. Inicializa la base de datos de preguntas:
-```bash
-python3 init_questions.py
-```
-## Ejecución del Sistema
-### Backend (API REST)
-1. Ejecuta el servidor Flask:
-```bash
-python3 app.py
-```
-El servidor API estará disponible en:
-- API: http://127.0.0.1:5000
-- Documentación Swagger: http://127.0.0.1:5000/docs
-### Frontend (Interfaz Web)
-1. En otra terminal, inicia un servidor web simple para el frontend:
-```bash
-python3 -m http.server 8000
-```
-2. Accede a la interfaz web en tu navegador:
-```
-http://localhost:8000
-```
+
+- Tablas `students`, `questions`, `answers` se crean solas (`create_all`).
+- Si las tablas están vacías, se siembran desde `init_questions.py` y
+  `students.json`/`ROSTER_JSON`.
+- `STORAGE_BACKEND=json` fuerza modo JSON aunque `DATABASE_URL` exista.
+
+## Deploy en Render
+
+1. Conecta el repo en Render (detecta `render.yaml` o configura manual:
+   build `pip install -r requirements.txt`, start `gunicorn app:app --workers 1 --threads 4 --timeout 60`).
+2. Define `DATABASE_URL` (connection string de Neon) y `ADMIN_TOKEN` como
+   env vars (secretas).
+3. Define `ROSTER_JSON` con el JSON de estudiantes, o sube `students.json`
+   como secret file.
+4. El frontend se sirve desde el mismo servicio en `/` — no hace falta
+   hosting aparte.
+
+## API
+
+| Endpoint | Auth | Descripción |
+|---|---|---|
+| `POST /auth` | token en body | Intercambia token por `{student_id, name}` |
+| `GET /students` | admin o alumno | Lista de estudiantes |
+| `GET /questions` | alumno o admin | Preguntas (admin ve `answer_key`/`test_cases`) |
+| `POST /submit` | `X-Auth-Token` | `{answers: {qid: texto}}` en lote |
+| `GET /grade/<id>` | dueño o `X-Admin-Token` | Calificación con `total_score`, `percentage` |
+
+Headers: `X-Auth-Token` (token del estudiante), `X-Admin-Token` (profesor).
 
 ## Pruebas
 
-Este proyecto utiliza `pytest` para las pruebas de la API.
-
-### Instalación de Dependencias de Prueba
-
-Para ejecutar las pruebas, primero necesitas instalar las dependencias adicionales:
-
 ```bash
-pip3 install pytest pytest-flask
+pytest
 ```
 
-Asegúrate también de que las dependencias principales del proyecto (`flask`, `flask-cors`, `flasgger`) estén instaladas como se describe en la sección [Instalación](#instalación).
+Los tests usan un storage JSON aislado en tmp — no requieren base de datos.
 
-### Ejecución de Pruebas
+## Variables de entorno
 
-1.  **Inicializar la base de datos de preguntas**:
-    Si aún no lo has hecho, asegúrate de que el archivo `questions_data.json` exista. Puedes crearlo ejecutando:
-    ```bash
-    python3 init_questions.py
-    ```
-    Las pruebas intentarán crear este archivo si no existe, pero es una buena práctica tenerlo.
+| Variable | Descripción |
+|---|---|
+| `DATABASE_URL` | Connection string PostgreSQL (Neon). Vacío = modo JSON |
+| `STORAGE_BACKEND` | `json` o `db` para forzar backend |
+| `ADMIN_TOKEN` | Token de profesor para ver todo |
+| `ROSTER_FILE` / `ROSTER_JSON` | Lista de estudiantes (archivo o JSON inline) |
+| `QUESTIONS_FILE` / `STUDENTS_FILE` | Archivos JSON del modo local |
+| `FLASK_DEBUG=1` | Activa debug de Flask |
 
-2.  **Ejecutar Pytest**:
-    Desde el directorio raíz del proyecto, ejecuta el siguiente comando en tu terminal:
-    ```bash
-    pytest
-    ```
-    Pytest descubrirá y ejecutará automáticamente las pruebas definidas en el archivo `test_app.py`. Verás la salida de las pruebas en la consola.
-
-## Estructura del Proyecto
+## Estructura
 
 ```
-.
-├── app.py               # Servidor Flask principal
-├── deque.py             # Implementación de estructura de datos Deque
-├── init_questions.py    # Inicialización de preguntas
-├── index.html           # Interfaz web principal
-├── styles.css           # Estilos CSS de la interfaz
-├── app.js               # Lógica del frontend en JavaScript
-├── students_data.json   # Almacenamiento de respuestas de estudiantes
-└── questions_data.json # Base de datos de preguntas
+app.py               # Entry point: gunicorn app:app / flask --app app run
+eva/                 # Paquete principal
+├── __init__.py      # create_app() (app factory), CORS, Swagger, estáticos
+eva/api.py           # Blueprint: /auth /students /questions /submit /grade
+└── storage.py       # Capa de almacenamiento JSON / PostgreSQL
+web/                 # Frontend estático (servido por Flask en producción)
+├── index.html
+├── app.js
+└── styles.css
+tests/
+└── test_api.py      # Tests pytest (20 tests, storage JSON aislado)
+data/                # JSON de runtime (gitignored)
+├── questions_data.json
+├── students.json    # Roster con tokens
+└── students_data.json
+init_questions.py    # Semilla de preguntas -> data/questions_data.json
+deque.py             # Implementación de referencia (deque)
+render.yaml          # Config de deploy en Render
+.env.example         # Plantilla de variables de entorno
+conftest.py          # sys.path para pytest
 ```
-## Documentación de la API
-
-La API está documentada usando Swagger/OpenAPI. Para acceder a la documentación:
-
-1. Inicia el servidor Flask:
-```bash
-python3 app.py
-```
-2. Accede a la documentación en tu navegador:
-```
-http://127.0.0.1:5000/docs
-```
-
-### La documentación incluye:
-
-- Descripción detallada de cada endpoint
-- Esquemas de request/response
-- Ejemplos de uso
-- Interfaz interactiva para probar la API
-
-### Beneficios de usar Swagger:
-- Documentación interactiva
-- Posibilidad de probar los endpoints directamente
-- Documentación siempre actualizada
-- Generación automática de clientes
-- Facilita el entendimiento de la API para otros desarrolladores
-
-### Endpoints Principales
-- GET /students : Obtiene la lista de estudiantes registrados
-- POST /submit : Envía respuestas de estudiantes
-- GET /grade/<student_id> : Obtiene la calificación de un estudiante
-- GET /questions : Obtiene la lista de preguntas disponibles
-## Evaluación
-El sistema incluye diferentes tipos de preguntas:
-- Preguntas teóricas (evaluación por palabras clave)
-- Problemas de resolución (evaluación manual/automática)
-- Ejercicios de programación (evaluación automática)
-
-## Estructura de Datos JSON
-### Estructura del Archivo questions_data.json
-```json
-{
-    "theoretical": [
-        {
-            "id": "1a",
-            "question": "¿Qué es un TAD?",
-            "points": 5,
-            "type": "text",
-            "answer_key": ["palabra1", "palabra2"]
-        }
-    ],
-    "problem_solving": [
-        {
-            "id": "3",
-            "question": "Resolver problema X",
-            "points": 15,
-            "type": "text",
-            "answer_key": ["respuesta1", "respuesta2"]
-        }
-    ],
-    "programming": [
-        {
-            "id": "5",
-            "question": "Implementar deque",
-            "points": 25,
-            "type": "code",
-            "test_cases": [
-                {
-                    "setup": "código inicial",
-                    "operations": ["operación1", "operación2"],
-                    "expected": {"result": "valor esperado"}
-                }
-            ]
-        }
-    ]
-}
-```
-### Estructura del Archivo students_data.json
-```json
-{
-    "student_id": {
-        "question_id": {
-            "answer": "respuesta del estudiante",
-            "timestamp": 1234567890,
-            "graded": false,
-            "score": 0
-        }
-    }
-}
-```
-### Control de Versiones
-Los archivos JSON están excluidos del control de versiones por seguridad y privacidad. Sin embargo, se proporciona una estructura de ejemplo para referencia. Para inicializar el sistema:
-
-1. Crea questions_data.json usando el script:
-```bash
-python3 init_questions.py
-```
-2. El archivo students_data.json se creará automáticamente al recibir las primeras respuestas.
-
-## Seguridad
-- Los archivos JSON están incluidos en .gitignore para proteger los datos
-- Validación de estudiantes registrados
-- Control de acceso a las calificaciones
-- Mantener copias de seguridad locales de los datos
-- Usar los ejemplos proporcionados como plantilla
-### Notas Importantes
-- El backend (Flask) debe estar corriendo en el puerto 5000
-- El frontend debe estar corriendo en el puerto 8000
-- Usa 127.0.0.1 en lugar de localhost para evitar problemas de CORS
-- Asegúrate de que ambos servidores estén ejecutándose simultáneamente
-## Contribución
-1. Haz fork del repositorio
-2. Crea una rama para tu feature ( git checkout -b feature/nueva-caracteristica )
-3. Realiza tus cambios y haz commit ( git commit -am 'Agrega nueva característica' )
-4. Push a la rama ( git push origin feature/nueva-caracteristica )
-5. Crea un Pull Request

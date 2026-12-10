@@ -1,9 +1,12 @@
 __pycache__/
 *.pyc
+.pytest_cache/
 *.pyo
 *.pyd
 .Python
 env/
+.venv/
+venv/
 build/
 develop-eggs/
 dist/

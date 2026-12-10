@@ -119,5 +119,8 @@ questions_db = {
 }
 
 # Guardar las preguntas en un archivo JSON
-with open('questions_data.json', 'w', encoding='utf-8') as f:
+import os
+data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+os.makedirs(data_dir, exist_ok=True)
+with open(os.path.join(data_dir, 'questions_data.json'), 'w', encoding='utf-8') as f:
     json.dump(questions_db, f, indent=4, ensure_ascii=False)
