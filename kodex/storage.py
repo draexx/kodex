@@ -415,7 +415,20 @@ def _ensure_schema():
             insp = inspect(_engine)
             tables = set(insp.get_table_names())
 
+    # students sin created_at (schema intermedio).
+    # Va ANTES de las migraciones de exams: si una falla, el fix de
+    # students igual queda aplicado y /auth no se rompe.
+    insp = inspect(_engine)
+    tables = set(insp.get_table_names())
+    if 'students' in tables:
+        cols = {c['name'] for c in insp.get_columns('students')}
+        if 'created_at' not in cols:
+            log.info('ensure_schema: agregando students.created_at')
+            with _engine.begin() as conn:
+                conn.execute(text('ALTER TABLE students ADD COLUMN created_at FLOAT'))
+
     # v2 -> v3: exams sin subject_id
+    insp = inspect(_engine)
     if 'exams' in tables:
         cols = {c['name'] for c in insp.get_columns('exams')}
         if 'subject_id' not in cols:
@@ -435,20 +448,11 @@ def _ensure_schema():
                 # Auto-matricula: todos los estudiantes existentes entran a 'general'
                 conn.execute(text(
                     "INSERT INTO subject_students (subject_id, student_id)"
-                    " SELECT :sid, id FROM students"
+                    " SELECT :sid, CAST(id AS TEXT) FROM students"
                     " ON CONFLICT (subject_id, student_id) DO NOTHING"),
                     {'sid': DEFAULT_SUBJECT_ID})
             insp = inspect(_engine)
 
-    # students sin created_at (schema intermedio)
-    insp = inspect(_engine)
-    tables = set(insp.get_table_names())
-    if 'students' in tables:
-        cols = {c['name'] for c in insp.get_columns('students')}
-        if 'created_at' not in cols:
-            log.info('ensure_schema: agregando students.created_at')
-            with _engine.begin() as conn:
-                conn.execute(text('ALTER TABLE students ADD COLUMN created_at FLOAT'))
     log.info('ensure_schema: OK')
 
 
