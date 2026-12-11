@@ -764,6 +764,29 @@ def _qr_png(url, label):
     return out.getvalue()
 
 
+@bp.route('/admin/subjects/<subject_id>/students/<student_id>/qr.png',
+          methods=['GET'])
+def admin_student_qr(subject_id, student_id):
+    """QR individual del alumno matriculado (PNG con etiqueta)."""
+    ctx, err = _require_staff()
+    if err:
+        return err
+    if not _subject_visible(ctx, subject_id):
+        return jsonify({'error': 'Materia fuera de tu alcance'}), 403
+    sub = storage.get_subject(subject_id)
+    if not sub:
+        return jsonify({'error': 'Materia no encontrada'}), 404
+    roster = storage.list_students_full()
+    st = roster.get(str(student_id))
+    if not st or str(student_id) not in (sub.get('students') or []):
+        return jsonify({'error': 'Estudiante no matriculado en esta materia'}), 404
+    enrolled = [sid for sid in (sub.get('students') or []) if sid in roster]
+    index = enrolled.index(str(student_id)) + 1
+    url = f'{_public_base_url()}/exam?token={st.get("token", "")}'
+    label = _qr_label(sub, st, index)
+    return send_file(io.BytesIO(_qr_png(url, label)), mimetype='image/png')
+
+
 @bp.route('/admin/subjects/<subject_id>/students', methods=['POST'])
 def admin_enroll_student(subject_id):
     ctx, err = _require_staff()

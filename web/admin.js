@@ -37,6 +37,9 @@ class AdminApp {
             sessionStorage.removeItem(SESSION_KEY);
             location.reload();
         });
+        document.querySelectorAll('.nav-item').forEach(btn => {
+            btn.addEventListener('click', () => this.showSection(btn.dataset.section));
+        });
         document.getElementById('subjectSelect').addEventListener('change', (e) => {
             this.currentSubjectId = e.target.value;
             this.currentExamId = null;
@@ -95,8 +98,21 @@ class AdminApp {
 
     enterDashboard() {
         document.getElementById('loginBox').style.display = 'none';
-        document.getElementById('adminBar').style.display = 'block';
+        document.getElementById('sidebar').style.display = 'flex';
         document.getElementById('dashboard').style.display = 'block';
+        this.showSection('materias');
+    }
+
+    showSection(name) {
+        document.querySelectorAll('.admin-section').forEach(sec => {
+            sec.classList.toggle('active', sec.dataset.panel === name);
+        });
+        document.querySelectorAll('.nav-item').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.section === name);
+        });
+        if (name === 'estudiantes' && this.currentExamId) {
+            this.loadOverview();
+        }
     }
 
     async bootstrap() {
@@ -109,8 +125,8 @@ class AdminApp {
         }
         document.getElementById('adminLabel').textContent =
             this.isAdmin ? 'Administrador' : 'Docente';
-        document.getElementById('teachersSection').style.display =
-            this.isAdmin ? 'block' : 'none';
+        document.getElementById('navDocentes').style.display =
+            this.isAdmin ? '' : 'none';
         document.getElementById('newSubjectTeacher').style.display =
             this.isAdmin ? 'inline-block' : 'none';
 
@@ -229,10 +245,15 @@ class AdminApp {
                 const chip = document.createElement('span');
                 chip.className = 'enroll-chip';
                 chip.innerHTML = `${escapeHtml(st.name)}
+                    <button class="btn-copy btn-qr" data-qr="${escapeHtml(st.id)}" title="Ver QR">QR</button>
                     <button class="btn-copy btn-danger" data-unenroll="${escapeHtml(st.id)}" title="Quitar">×</button>`;
                 list.appendChild(chip);
             });
             box.appendChild(list);
+            list.querySelectorAll('[data-qr]').forEach(btn => {
+                btn.addEventListener('click', () =>
+                    this.openStudentQr(s.id, btn.dataset.qr));
+            });
             list.querySelectorAll('[data-unenroll]').forEach(btn => {
                 btn.addEventListener('click', async () => {
                     try {
@@ -324,6 +345,23 @@ class AdminApp {
             });
         } catch (error) {
             console.error('Error cargando matrícula:', error);
+        }
+    }
+
+    async openStudentQr(subjectId, studentId) {
+        try {
+            const response = await fetch(
+                `${API_URL}/admin/subjects/${encodeURIComponent(subjectId)}` +
+                `/students/${encodeURIComponent(studentId)}/qr.png`,
+                { headers: this.headers() });
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                throw new Error(data.error || `HTTP ${response.status}`);
+            }
+            const blob = await response.blob();
+            window.open(URL.createObjectURL(blob), '_blank');
+        } catch (error) {
+            alert(`Error generando QR: ${error.message}`);
         }
     }
 
@@ -706,6 +744,7 @@ class AdminApp {
                 <td>${s.pending || '—'}</td>
                 <td>
                     <button class="btn-copy" data-detail="${escapeHtml(s.id)}">ver</button>
+                    <button class="btn-copy btn-qr" data-qr="${escapeHtml(s.id)}" title="Ver QR">QR</button>
                     <button class="btn-copy btn-danger" data-delete="${escapeHtml(s.id)}" data-name="${escapeHtml(s.name)}">eliminar</button>
                 </td>`;
             tbody.appendChild(row);
@@ -720,6 +759,10 @@ class AdminApp {
         });
         container.querySelectorAll('[data-detail]').forEach(btn => {
             btn.addEventListener('click', () => this.showDetail(btn.dataset.detail));
+        });
+        container.querySelectorAll('[data-qr]').forEach(btn => {
+            btn.addEventListener('click', () =>
+                this.openStudentQr(this.currentSubjectId, btn.dataset.qr));
         });
         container.querySelectorAll('[data-delete]').forEach(btn => {
             btn.addEventListener('click', () => this.deleteStudent(btn.dataset.delete, btn.dataset.name));
@@ -775,6 +818,7 @@ class AdminApp {
     }
 
     async showDetail(id) {
+        this.showSection('estudiantes');
         try {
             const data = await this.api(
                 `/admin/students/${encodeURIComponent(id)}?exam=${encodeURIComponent(this.currentExamId)}`);

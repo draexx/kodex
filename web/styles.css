@@ -561,3 +561,158 @@ code {
 ::-webkit-scrollbar-thumb:hover {
     background: var(--primary-dim);
 }
+
+/* ---------- Admin: layout con sidebar ---------- */
+.admin-layout {
+    display: flex;
+    min-height: 100vh;
+}
+
+.sidebar {
+    width: 230px;
+    flex-shrink: 0;
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+}
+
+.sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 20px 18px;
+    border-bottom: 1px solid var(--border);
+}
+
+.sidebar-brand img {
+    height: 30px;
+}
+
+.sidebar-brand span {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 18px;
+    letter-spacing: 2px;
+    color: var(--primary);
+    text-shadow: 0 0 12px rgba(56, 189, 248, 0.4);
+}
+
+.sidebar-nav {
+    flex: 1;
+    padding: 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.nav-item {
+    background: none;
+    border: none;
+    border-left: 3px solid transparent;
+    color: var(--text-dim);
+    font-family: var(--font-body);
+    font-size: 14px;
+    font-weight: 500;
+    text-align: left;
+    padding: 10px 14px;
+    cursor: pointer;
+    border-radius: 0 6px 6px 0;
+    transition: all 0.15s ease;
+}
+
+.nav-item:hover {
+    color: var(--text);
+    background: var(--bg-card);
+}
+
+.nav-item.active {
+    color: var(--primary);
+    border-left-color: var(--primary);
+    background: var(--bg-card);
+}
+
+.sidebar-footer {
+    padding: 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-dim);
+}
+
+.sidebar-footer .btn {
+    width: 100%;
+    text-align: center;
+}
+
+.admin-content {
+    flex: 1;
+    min-width: 0;
+    padding: 0 28px 60px;
+}
+
+.admin-topbar {
+    padding: 18px 0;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 24px;
+    min-height: 60px;
+}
+
+.admin-section {
+    display: none;
+}
+
+.admin-section.active {
+    display: block;
+}
+
+/* Chips de matrícula con botón QR */
+.enroll-chip .btn-qr {
+    margin-left: 6px;
+    padding: 0 6px;
+    font-size: 11px;
+}
+
+@media (max-width: 760px) {
+    .admin-layout {
+        flex-direction: column;
+    }
+    .sidebar {
+        width: 100%;
+        height: auto;
+        position: static;
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+        overflow-x: auto;
+    }
+    .sidebar-brand {
+        border-bottom: none;
+        padding: 12px 14px;
+    }
+    .sidebar-nav {
+        flex-direction: row;
+        padding: 8px;
+    }
+    .nav-item {
+        border-left: none;
+        border-bottom: 3px solid transparent;
+        white-space: nowrap;
+        border-radius: 6px 6px 0 0;
+    }
+    .nav-item.active {
+        border-bottom-color: var(--primary);
+        border-left-color: transparent;
+    }
+    .sidebar-footer {
+        display: none;
+    }
+    .admin-content {
+        padding: 0 14px 60px;
+    }
+}

@@ -785,3 +785,14 @@ def test_student_update_fields(client, admin_env):
         f"/admin/subjects/general/students", headers=ADMIN).get_json()
     found = [s for s in detail['students'] if s['id'] == st['id']]
     assert found and found[0].get('email') == 'otro@x.com'
+
+
+def test_student_qr_png_single(client, admin_env):
+    # '1' (Ana) esta matriculada en 'general'
+    resp = client.get('/admin/subjects/general/students/1/qr.png', headers=ADMIN)
+    assert resp.status_code == 200
+    assert resp.mimetype == 'image/png'
+    assert resp.data[:8] == b'\x89PNG\r\n\x1a\n'
+    # alumno no matriculado en 'mate'
+    resp = client.get('/admin/subjects/mate/students/1/qr.png', headers=ADMIN)
+    assert resp.status_code == 404
