@@ -22,4 +22,6 @@ var/
 .installed.cfg
 *.egg
 *.json
+!release-please-config.json
+!.release-please-manifest.json
 *.log
