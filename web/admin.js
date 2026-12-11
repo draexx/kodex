@@ -8,6 +8,10 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
+function fmtDate(ts) {
+    return ts ? new Date(ts * 1000).toLocaleString() : '';
+}
+
 class AdminApp {
     constructor() {
         this.token = sessionStorage.getItem(SESSION_KEY) || '';
@@ -43,10 +47,6 @@ class AdminApp {
         document.getElementById('subjectSelect').addEventListener('change', (e) => {
             this.currentSubjectId = e.target.value;
             this.currentExamId = null;
-            this.refreshAll();
-        });
-        document.getElementById('examSelect').addEventListener('change', (e) => {
-            this.currentExamId = e.target.value;
             this.refreshAll();
         });
         document.getElementById('refreshSubjectsBtn').addEventListener('click', () => this.bootstrap());
@@ -511,42 +511,84 @@ class AdminApp {
     // ---------- Exámenes ----------
 
     async loadExams() {
-        if (!this.currentSubjectId) { this.exams = {}; this.renderExamSelect(); return; }
-        try {
-            const data = await this.api('/admin/exams');
-            this.exams = {};
-            data.exams
-                .filter(e => e.subject_id === this.currentSubjectId)
-                .forEach(e => { this.exams[e.id] = e; });
-            this.renderExamSelect();
-            if (!this.currentExamId || !this.exams[this.currentExamId]) {
-                const active = Object.values(this.exams).find(e => e.active)
-                    || Object.values(this.exams).pop();
-                this.currentExamId = active ? active.id : null;
+        this.exams = {};
+        if (this.currentSubjectId) {
+            try {
+                const data = await this.api('/admin/exams');
+                data.exams
+                    .filter(e => e.subject_id === this.currentSubjectId)
+                    .forEach(e => { this.exams[e.id] = e; });
+            } catch (error) {
+                alert(`Error cargando exámenes: ${error.message}`);
             }
-            document.getElementById('examSelect').value = this.currentExamId || '';
-            this.refreshAll();
-        } catch (error) {
-            alert(`Error cargando exámenes: ${error.message}`);
         }
+        if (!this.currentExamId || !this.exams[this.currentExamId]) {
+            const active = Object.values(this.exams).find(e => e.active)
+                || Object.values(this.exams).pop();
+            this.currentExamId = active ? active.id : null;
+        }
+        this.renderExamContext();
+        this.renderExamList();
+        this.renderExamControls();
+        this.renderQuestionsContext();
+        this.refreshAll();
     }
 
-    renderExamSelect() {
-        const sel = document.getElementById('examSelect');
-        sel.innerHTML = '';
-        if (Object.keys(this.exams).length === 0) {
-            const opt = document.createElement('option');
-            opt.textContent = '— Sin exámenes —';
-            sel.appendChild(opt);
+    currentSubjectName() {
+        const s = this.subjects[this.currentSubjectId];
+        return s ? s.name : '—';
+    }
+
+    renderExamContext() {
+        const el = document.getElementById('examContext');
+        el.textContent = this.currentSubjectId
+            ? `Materia: ${this.currentSubjectName()}`
+            : 'Selecciona una materia en la sección Materias';
+    }
+
+    renderQuestionsContext() {
+        const el = document.getElementById('questionsContext');
+        if (!this.currentExamId) {
+            el.textContent = 'Sin examen seleccionado — crea o elige uno en Exámenes';
+            el.className = 'exam-context exam-context-empty';
             return;
         }
-        Object.values(this.exams).forEach(e => {
-            const opt = document.createElement('option');
-            opt.value = e.id;
-            opt.textContent = `${e.title} [${e.status}${e.active ? ' · activo' : ''}]`;
-            sel.appendChild(opt);
+        const e = this.exams[this.currentExamId];
+        el.textContent = `Materia: ${this.currentSubjectName()} · Examen: ${e ? e.title : this.currentExamId} [${e ? e.status : ''}]`;
+        el.className = 'exam-context';
+    }
+
+    renderExamList() {
+        const box = document.getElementById('examList');
+        box.innerHTML = '';
+        const exams = Object.values(this.exams);
+        if (!this.currentSubjectId) {
+            box.innerHTML = '<p class="empty-msg">Selecciona una materia primero.</p>';
+            return;
+        }
+        if (exams.length === 0) {
+            box.innerHTML = '<p class="empty-msg">Esta materia no tiene exámenes todavía.</p>';
+            return;
+        }
+        exams.forEach(e => {
+            const row = document.createElement('div');
+            row.className = 'exam-row' + (e.id === this.currentExamId ? ' exam-row-active' : '');
+            row.innerHTML = `
+                <div class="exam-info">
+                    <strong>${escapeHtml(e.title)}</strong>
+                    <span class="exam-meta">${escapeHtml(e.status)}${e.active ? ' · activo' : ''}
+                        ${e.opens_at ? ' · ' + fmtDate(e.opens_at) : ''}
+                        ${e.closes_at ? ' → ' + fmtDate(e.closes_at) : ''}</span>
+                </div>`;
+            row.addEventListener('click', () => {
+                this.currentExamId = e.id;
+                this.renderExamList();
+                this.renderExamControls();
+                this.renderQuestionsContext();
+                this.refreshAll();
+            });
+            box.appendChild(row);
         });
-        if (this.currentExamId) sel.value = this.currentExamId;
     }
 
     renderExamControls() {

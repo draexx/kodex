@@ -75,10 +75,9 @@
                 <!-- Exámenes -->
                 <section class="section admin-section" data-panel="examenes">
                     <h2>Exámenes</h2>
-                    <div class="admin-add">
-                        <select id="examSelect"></select>
-                    </div>
-                    <div class="admin-add">
+                    <div id="examContext" class="exam-context"></div>
+                    <div id="examList"></div>
+                    <div class="admin-add" style="margin-top:14px;">
                         <input type="text" id="newExamTitle" placeholder="Título del nuevo examen">
                         <input type="datetime-local" id="newExamOpens" title="Apertura (opcional)">
                         <input type="datetime-local" id="newExamCloses" title="Cierre (opcional)">
@@ -90,6 +89,7 @@
                 <!-- Preguntas -->
                 <section class="section admin-section" data-panel="preguntas">
                     <h2>Preguntas del examen</h2>
+                    <div id="questionsContext" class="exam-context"></div>
                     <div id="questionsTable"></div>
                     <h3 style="margin-top:20px;">Agregar pregunta</h3>
                     <div class="admin-add" style="flex-wrap: wrap;">
