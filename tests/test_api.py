@@ -693,3 +693,95 @@ def test_delete_teacher_unassigns_subjects(client, admin_env):
     assert client.delete(f"/admin/teachers/{teacher['id']}", headers=ADMIN).status_code == 200
     sub_after = storage.get_subject(sub['id'])
     assert sub_after['teacher_id'] is None
+
+
+# --- Importación masiva, QR template y credenciales ---
+
+def test_import_students_creates_and_enrolls(client, admin_env):
+    resp = client.post('/admin/subjects/mate/students/import', json={
+        'text': 'Pérez, Juan, juan@correo.com\n'
+                'García María, maria@correo.com\n'
+                'Solo Nombre\n'
+                '# comentario ignorado\n'
+    }, headers=ADMIN)
+    assert resp.status_code == 201
+    data = resp.get_json()
+    assert data['imported'] == 3
+    assert data['errors'] == []
+
+    roster = storage.list_students_full()
+    created = {s['name']: s for s in data['created']}
+    juan = created['Juan Pérez']
+    assert juan['first_name'] == 'Juan'
+    assert juan['last_name'] == 'Pérez'
+    assert juan['email'] == 'juan@correo.com'
+    assert 'tok' in juan or juan['token']
+
+    sub = storage.get_subject('mate')
+    assert juan['id'] in sub['students']
+
+
+def test_import_students_reports_bad_lines(client, admin_env):
+    resp = client.post('/admin/subjects/mate/students/import', json={
+        'text': 'Línea con; punto y coma\n'}, headers=ADMIN)
+    data = resp.get_json()
+    # 'punto y coma' no tiene @ -> se interpreta como apellido, nombre
+    assert data['imported'] == 1
+
+
+def test_subject_qr_template_update_and_zip(client, admin_env):
+    # crear materia con plantilla
+    sub = client.post('/admin/subjects', json={
+        'name': 'Programación', 'qr_template': '{subject}_{index}'},
+        headers=ADMIN).get_json()
+    assert sub['qr_template'] == '{subject}_{index}'
+
+    # actualizar plantilla
+    resp = client.post(f"/admin/subjects/{sub['id']}", json={
+        'qr_template': 'KX-{index:02d}'}, headers=ADMIN)
+    assert resp.status_code == 200
+
+    # importar un alumno a la materia
+    client.post(f"/admin/subjects/{sub['id']}/students/import", json={
+        'text': 'Doe, John, john@x.com'}, headers=ADMIN)
+
+    # descargar credenciales
+    resp = client.get(f"/admin/subjects/{sub['id']}/credentials.zip", headers=ADMIN)
+    assert resp.status_code == 200
+    assert resp.mimetype == 'application/zip'
+    import io, zipfile
+    zf = zipfile.ZipFile(io.BytesIO(resp.data))
+    names = zf.namelist()
+    assert 'credenciales.txt' in names
+    pngs = [n for n in names if n.endswith('.png')]
+    assert len(pngs) == 1
+    assert pngs[0].startswith('programacion') or 'programacion' in pngs[0] or pngs[0] == 'kx-01.png'
+    creds = zf.read('credenciales.txt').decode()
+    assert 'john@x.com' not in creds  # email no va en creds, va la URL
+    assert '/exam?token=' in creds
+
+
+def test_credentials_zip_requires_enrolled_students(client, admin_env):
+    # 'general' tiene matriculados; crear materia vacía
+    sub = client.post('/admin/subjects', json={'name': 'Vacía'},
+                      headers=ADMIN).get_json()
+    resp = client.get(f"/admin/subjects/{sub['id']}/credentials.zip", headers=ADMIN)
+    assert resp.status_code == 400
+
+
+def test_student_update_fields(client, admin_env):
+    st = client.post('/admin/students', json={
+        'name': 'Nuevo Alumno', 'first_name': 'Nuevo', 'last_name': 'Alumno',
+        'email': 'nuevo@x.com'}, headers=ADMIN).get_json()
+    assert st['email'] == 'nuevo@x.com'
+    resp = client.post(f"/admin/students/{st['id']}", json={
+        'email': 'otro@x.com'}, headers=ADMIN)
+    assert resp.status_code == 200
+    assert resp.get_json()['email'] == 'otro@x.com'
+    # matricular para que aparezca en la materia
+    client.post('/admin/subjects/general/students', json={
+        'student_id': st['id']}, headers=ADMIN)
+    detail = client.get(
+        f"/admin/subjects/general/students", headers=ADMIN).get_json()
+    found = [s for s in detail['students'] if s['id'] == st['id']]
+    assert found and found[0].get('email') == 'otro@x.com'

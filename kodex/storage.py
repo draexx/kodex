@@ -67,19 +67,23 @@ def _raw_roster():
     return _read_json(ROSTER_FILE, {})
 
 
+_STUDENT_EXTRA_FIELDS = ('first_name', 'last_name', 'email')
+
+
 def _normalize_roster(raw):
-    """Devuelve {id: {'name', 'token'}}; genera tokens cuando faltan."""
+    """Devuelve {id: {'name', 'token', +first_name/last_name/email}}."""
     roster = {}
     for sid, val in (raw or {}).items():
         sid = str(sid)
         if isinstance(val, dict):
             name = str(val.get('name', ''))
             token = val.get('token')
+            extra = {k: val.get(k) for k in _STUDENT_EXTRA_FIELDS if val.get(k)}
         else:
-            name, token = str(val), None
+            name, token, extra = str(val), None, {}
         if not token or token == sid:
             token = secrets.token_hex(8)
-        roster[sid] = {'name': name, 'token': token}
+        roster[sid] = {'name': name, 'token': token, **extra}
     return roster
 
 
@@ -96,7 +100,7 @@ def _roster_json():
             )
             if needs_write:
                 out = {
-                    sid: {'name': r['name'], 'token': r['token']}
+                    sid: {k: v for k, v in r.items() if v is not None}
                     for sid, r in roster.items()
                 }
                 _write_json_atomic(ROSTER_FILE, out)
@@ -334,6 +338,7 @@ def _db():
             name = Column(String(200), nullable=False)
             description = Column(Text)
             teacher_id = Column(String(64), ForeignKey('teachers.id'))
+            qr_template = Column(String(200))
             created_at = Column(Float)
 
         class SubjectStudent(_Base):
@@ -368,6 +373,9 @@ def _db():
             __tablename__ = 'students'
             id = Column(String(32), primary_key=True)
             name = Column(String(200), nullable=False)
+            first_name = Column(String(100))
+            last_name = Column(String(100))
+            email = Column(String(200))
             token = Column(String(64), unique=True, nullable=False, index=True)
             created_at = Column(Float)
 
@@ -406,16 +414,17 @@ def _ensure_schema():
     tables = set(insp.get_table_names())
     log.info('ensure_schema: tablas=%s', sorted(tables))
 
-    # students sin created_at (schema intermedio). Va ANTES de las
-    # migraciones: si una falla, /auth sigue funcionando.
-    if 'students' in tables:
-        cols = {c['name'] for c in insp.get_columns('students')}
-        if 'created_at' not in cols:
-            log.info('ensure_schema: agregando students.created_at')
-            with _engine.begin() as conn:
-                conn.execute(text('ALTER TABLE students ADD COLUMN created_at FLOAT'))
-            insp = inspect(_engine)
-            tables = set(insp.get_table_names())
+    # Columnas nuevas (schemas intermedios). Van ANTES de las
+    # migraciones: si una falla, /auth y materias siguen funcionando.
+    _ensure_columns('students', {
+        'created_at': 'FLOAT',
+        'first_name': 'VARCHAR(100)',
+        'last_name': 'VARCHAR(100)',
+        'email': 'VARCHAR(200)',
+    })
+    _ensure_columns('subjects', {
+        'qr_template': 'VARCHAR(200)',
+    })
 
     # Migracion legacy v1: questions/answers sin exam_id
     if 'questions' in tables:
@@ -453,6 +462,22 @@ def _ensure_schema():
             insp = inspect(_engine)
 
     log.info('ensure_schema: OK')
+
+
+def _ensure_columns(table, columns):
+    """Agrega columnas faltantes. columns: {nombre: 'TIPO SQL'}."""
+    import logging
+    from sqlalchemy import inspect, text
+    log = logging.getLogger(__name__)
+    insp = inspect(_engine)
+    if table not in set(insp.get_table_names()):
+        return
+    existing = {c['name'] for c in insp.get_columns(table)}
+    with _engine.begin() as conn:
+        for col, ddl in columns.items():
+            if col not in existing:
+                log.info('ensure_schema: %s.%s', table, col)
+                conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {col} {ddl}'))
 
 
 def _json_dumps(value):
@@ -552,6 +577,9 @@ def _seed_if_empty():
         if s.query(Student).count() == 0:
             for sid, r in _normalize_roster(_raw_roster()).items():
                 s.add(Student(id=sid, name=r['name'], token=r['token'],
+                              first_name=r.get('first_name'),
+                              last_name=r.get('last_name'),
+                              email=r.get('email'),
                               created_at=time.time()))
             s.flush()
         if s.query(Subject).count() == 0:
@@ -593,6 +621,7 @@ def _seed_subjects_from_json(s):
         s.add(Subject(id=sid, name=sub.get('name', sid),
                       description=sub.get('description', ''),
                       teacher_id=sub.get('teacher_id'),
+                      qr_template=sub.get('qr_template'),
                       created_at=sub.get('created_at') or time.time()))
         for student_id in (sub.get('students') or []):
             s.add(SS(subject_id=sid, student_id=str(student_id)))
@@ -781,6 +810,7 @@ def _subject_public(sid, sub):
         'id': sid, 'name': sub.get('name', ''),
         'description': sub.get('description', ''),
         'teacher_id': sub.get('teacher_id'),
+        'qr_template': sub.get('qr_template'),
         'created_at': sub.get('created_at'),
         'students': list(sub.get('students') or []),
     }
@@ -800,7 +830,9 @@ def list_subjects():
                 ]
                 out[sub.id] = {
                     'name': sub.name, 'description': sub.description or '',
-                    'teacher_id': sub.teacher_id, 'created_at': sub.created_at,
+                    'teacher_id': sub.teacher_id,
+                    'qr_template': sub.qr_template,
+                    'created_at': sub.created_at,
                     'students': enrolled,
                 }
             return out
@@ -815,11 +847,12 @@ def get_subject(subject_id):
     return _subject_public(subject_id, sub) if sub else None
 
 
-def create_subject(name, description='', teacher_id=None):
+def create_subject(name, description='', teacher_id=None, qr_template=None):
     name = (name or '').strip()
     if not name:
         raise ValueError('El nombre es requerido')
     base = _slugify(name) or 'subject'
+    qr_template = (qr_template or '').strip() or None
 
     if _use_db():
         s = _db()
@@ -828,11 +861,12 @@ def create_subject(name, description='', teacher_id=None):
             existing = {x.id for x in s.query(Subject).all()}
             sid = _unique_id(existing, base)
             s.add(Subject(id=sid, name=name, description=description or '',
-                          teacher_id=teacher_id, created_at=time.time()))
+                          teacher_id=teacher_id, qr_template=qr_template,
+                          created_at=time.time()))
             s.commit()
             return {'id': sid, 'name': name, 'description': description or '',
-                    'teacher_id': teacher_id, 'created_at': time.time(),
-                    'students': []}
+                    'teacher_id': teacher_id, 'qr_template': qr_template,
+                    'created_at': time.time(), 'students': []}
         finally:
             s.close()
 
@@ -841,19 +875,20 @@ def create_subject(name, description='', teacher_id=None):
         sid = _unique_id(store, base)
         store[sid] = {
             'name': name, 'description': description or '',
-            'teacher_id': teacher_id, 'created_at': time.time(),
+            'teacher_id': teacher_id, 'qr_template': qr_template,
+            'created_at': time.time(),
             'students': [],
         }
         _write_json_atomic(SUBJECTS_FILE, store)
         return {'id': sid, 'name': name, 'description': description or '',
-                'teacher_id': teacher_id, 'created_at': time.time(),
-                'students': []}
+                'teacher_id': teacher_id, 'qr_template': qr_template,
+                'created_at': time.time(), 'students': []}
 
 
 def update_subject(subject_id, fields):
-    """Actualiza name/description/teacher_id. None si no existe."""
+    """Actualiza name/description/teacher_id/qr_template. None si no existe."""
     subject_id = str(subject_id)
-    allowed = {'name', 'description', 'teacher_id'}
+    allowed = {'name', 'description', 'teacher_id', 'qr_template'}
     fields = {k: v for k, v in (fields or {}).items() if k in allowed}
     if _use_db():
         s = _db()
@@ -1289,18 +1324,30 @@ def list_students():
     return {sid: r['name'] for sid, r in _roster_json().items()}
 
 
+def _student_public(st):
+    """Dict publico de estudiante (name/token + campos opcionales)."""
+    out = {'id': st['id'], 'name': st.get('name', ''), 'token': st.get('token')}
+    for k in _STUDENT_EXTRA_FIELDS:
+        if st.get(k):
+            out[k] = st[k]
+    return out
+
+
 def get_student(student_id):
-    """{'id', 'name', 'token'} o None"""
+    """{'id', 'name', 'token', ...} o None"""
     student_id = str(student_id)
     if _use_db():
         s = _db()
         try:
             st = s.query(_models['Student']).filter_by(id=student_id).first()
-            return {'id': st.id, 'name': st.name, 'token': st.token} if st else None
+            return _student_public({
+                'id': st.id, 'name': st.name, 'token': st.token,
+                'first_name': st.first_name, 'last_name': st.last_name,
+                'email': st.email}) if st else None
         finally:
             s.close()
     r = _roster_json().get(student_id)
-    return {'id': student_id, 'name': r['name'], 'token': r['token']} if r else None
+    return _student_public({'id': student_id, **r}) if r else None
 
 
 def find_student_by_token(token):
@@ -1310,27 +1357,34 @@ def find_student_by_token(token):
         s = _db()
         try:
             st = s.query(_models['Student']).filter_by(token=token).first()
-            return {'id': st.id, 'name': st.name, 'token': st.token} if st else None
+            return _student_public({
+                'id': st.id, 'name': st.name, 'token': st.token,
+                'first_name': st.first_name, 'last_name': st.last_name,
+                'email': st.email}) if st else None
         finally:
             s.close()
     for sid, r in _roster_json().items():
         if r['token'] == token:
-            return {'id': sid, 'name': r['name'], 'token': r['token']}
+            return _student_public({'id': sid, **r})
     return None
 
 
 def list_students_full():
-    """{id: {'name', 'token'}} — incluye tokens (solo staff)."""
+    """{id: {name, token, first_name?, last_name?, email?}} — solo staff."""
     if _use_db():
         s = _db()
         try:
             return {
-                st.id: {'name': st.name, 'token': st.token}
+                st.id: _student_public({
+                    'id': st.id, 'name': st.name, 'token': st.token,
+                    'first_name': st.first_name, 'last_name': st.last_name,
+                    'email': st.email})
                 for st in s.query(_models['Student']).all()
             }
         finally:
             s.close()
-    return dict(_roster_json())
+    return {sid: _student_public({'id': sid, **r})
+            for sid, r in _roster_json().items()}
 
 
 def _next_student_id(existing_ids):
@@ -1343,12 +1397,17 @@ def _next_student_id(existing_ids):
     return str(max(ids) + 1) if ids else '1'
 
 
-def create_student(name):
+def create_student(name, email=None, first_name=None, last_name=None):
     """Crea un estudiante con token autogenerado."""
     name = (name or '').strip()
     if not name:
         raise ValueError('El nombre es requerido')
     token = secrets.token_hex(8)
+    extra = {
+        'first_name': (first_name or '').strip() or None,
+        'last_name': (last_name or '').strip() or None,
+        'email': (email or '').strip() or None,
+    }
 
     if _use_db():
         s = _db()
@@ -1359,9 +1418,9 @@ def create_student(name):
             while new_id in existing:
                 new_id = str(int(new_id) + 1)
             s.add(Student(id=new_id, name=name, token=token,
-                          created_at=time.time()))
+                          created_at=time.time(), **extra))
             s.commit()
-            return {'id': new_id, 'name': name, 'token': token}
+            return {'id': new_id, 'name': name, 'token': token, **extra}
         finally:
             s.close()
 
@@ -1375,9 +1434,74 @@ def create_student(name):
         new_id = _next_student_id(roster.keys())
         while new_id in roster:
             new_id = str(int(new_id) + 1)
-        roster[new_id] = {'name': name, 'token': token}
+        roster[new_id] = {'name': name, 'token': token, **extra}
         _write_json_atomic(ROSTER_FILE, roster)
-        return {'id': new_id, 'name': name, 'token': token}
+        return {'id': new_id, 'name': name, 'token': token, **extra}
+
+
+def update_student(student_id, fields):
+    """Actualiza name/email/first_name/last_name. None si no existe."""
+    student_id = str(student_id)
+    allowed = {'name', 'email', 'first_name', 'last_name'}
+    fields = {k: ((v or '').strip() or None if k != 'name' else (v or '').strip())
+              for k, v in (fields or {}).items() if k in allowed}
+    if 'name' in fields and not fields['name']:
+        raise ValueError('El nombre no puede quedar vacío')
+    fields = {k: v for k, v in fields.items() if v is not None or k != 'name'}
+
+    if _use_db():
+        s = _db()
+        try:
+            st = s.query(_models['Student']).filter_by(id=student_id).first()
+            if not st:
+                return None
+            for k, v in fields.items():
+                setattr(st, k, v)
+            s.commit()
+            return get_student(student_id)
+        finally:
+            s.close()
+    if ROSTER_JSON:
+        raise ValueError(
+            'No se pueden editar estudiantes con ROSTER_JSON definido; '
+            'use ROSTER_FILE o base de datos'
+        )
+    with _lock:
+        roster = _roster_json()
+        if student_id not in roster:
+            return None
+        for k, v in fields.items():
+            if v is None:
+                roster[student_id].pop(k, None)
+            else:
+                roster[student_id][k] = v
+        _write_json_atomic(ROSTER_FILE, roster)
+        return get_student(student_id)
+
+
+def import_students(subject_id, entries):
+    """Crea estudiantes y los matricula en la materia.
+
+    entries: [{'name', 'first_name'?, 'last_name'?, 'email'?}]
+    Devuelve {'created': [...], 'errors': [{'index', 'reason'}]}.
+    """
+    subject_id = str(subject_id)
+    created, errors = [], []
+    for i, entry in enumerate(entries or []):
+        try:
+            st = create_student(
+                entry.get('name', ''),
+                email=entry.get('email'),
+                first_name=entry.get('first_name'),
+                last_name=entry.get('last_name'),
+            )
+            enroll_student(subject_id, st['id'])
+            created.append(st)
+        except (ValueError, KeyError) as e:
+            errors.append({'index': i, 'reason': str(e)})
+        except Exception as e:
+            errors.append({'index': i, 'reason': f'Error inesperado: {e}'})
+    return {'created': created, 'errors': errors}
 
 
 def delete_student(student_id):

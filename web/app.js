@@ -41,9 +41,40 @@ class ExamApp {
                 this.currentStudent = JSON.parse(saved);
                 this.enterExamMode();
                 this.loadSubjects();
+                return;
             } catch (e) {
                 sessionStorage.removeItem(SESSION_KEY);
             }
+        }
+        // Autologin via ?token= (links de credenciales/QR)
+        const urlToken = new URLSearchParams(location.search).get('token');
+        if (urlToken) {
+            history.replaceState(null, '', location.pathname);
+            this.loginWithToken(urlToken);
+        }
+    }
+
+    async loginWithToken(token) {
+        const btn = document.getElementById('loginBtn');
+        btn.disabled = true;
+        btn.textContent = 'Verificando...';
+        try {
+            const response = await fetch(`${API_URL}/auth`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: token })
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Token inválido');
+            this.currentStudent = { student_id: data.student_id, name: data.name, token: token };
+            sessionStorage.setItem(SESSION_KEY, JSON.stringify(this.currentStudent));
+            this.enterExamMode();
+            await this.loadSubjects();
+        } catch (error) {
+            alert(`Error de acceso: ${error.message}`);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Ingresar';
         }
     }
 

@@ -5,11 +5,14 @@ Auth:
 - Alumno:   X-Auth-Token (token de students)
 - Docente:  X-Admin-Token (token de teachers o ADMIN_TOKEN env = superadmin)
 """
+import io
 import os
+import re
 import time
 import hmac
+import zipfile
 
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, send_file
 
 from . import storage
 
@@ -527,6 +530,7 @@ def admin_create_subject():
             data.get('name', ''),
             description=data.get('description', ''),
             teacher_id=teacher_id,
+            qr_template=data.get('qr_template'),
         )
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
@@ -542,7 +546,7 @@ def admin_update_subject(subject_id):
         return jsonify({'error': 'Materia fuera de tu alcance'}), 403
     data = request.get_json(silent=True) or {}
     fields = {}
-    for k in ('name', 'description'):
+    for k in ('name', 'description', 'qr_template'):
         if k in data:
             fields[k] = data[k]
     if 'teacher_id' in data:
@@ -579,12 +583,185 @@ def admin_subject_students(subject_id):
     sub = storage.get_subject(subject_id)
     if not sub:
         return jsonify({'error': 'Materia no encontrada'}), 404
-    roster = storage.list_students()
+    roster = storage.list_students_full()
     enrolled = [
-        {'id': sid, 'name': roster.get(sid, sid)}
+        roster.get(sid, {'id': sid, 'name': sid})
         for sid in (sub.get('students') or [])
     ]
     return jsonify({'subject_id': subject_id, 'students': enrolled})
+
+
+@bp.route('/admin/subjects/<subject_id>/students/import', methods=['POST'])
+def admin_import_students(subject_id):
+    """Importación masiva. Body: {text: "Apellido, Nombre, email\\n..."}
+
+    Formatos por línea (separador , ; o tab):
+    - Apellido, Nombre, email
+    - Nombre completo, email
+    - Nombre completo
+    - Apellido, Nombre   (sin email)
+    """
+    ctx, err = _require_staff()
+    if err:
+        return err
+    if not _subject_visible(ctx, subject_id):
+        return jsonify({'error': 'Materia fuera de tu alcance'}), 403
+    data = request.get_json(silent=True) or {}
+    entries, errors = _parse_student_lines(data.get('text', ''))
+    if not entries and not errors:
+        return jsonify({'error': 'No hay líneas para importar'}), 400
+    result = storage.import_students(subject_id, entries)
+    result['errors'] = errors + result['errors']
+    result['imported'] = len(result['created'])
+    return jsonify(result), 201 if result['created'] else 200
+
+
+@bp.route('/admin/subjects/<subject_id>/credentials.zip', methods=['GET'])
+def admin_credentials_zip(subject_id):
+    """ZIP con un QR (PNG) por estudiante matriculado + credenciales.txt.
+
+    El QR codifica {base}/exam?token=<token> — escanearlo inicia sesión.
+    La etiqueta de cada PNG sigue qr_template de la materia:
+    {subject} {last} {first} {name} {email} {index}
+    """
+    ctx, err = _require_staff()
+    if err:
+        return err
+    if not _subject_visible(ctx, subject_id):
+        return jsonify({'error': 'Materia fuera de tu alcance'}), 403
+    sub = storage.get_subject(subject_id)
+    if not sub:
+        return jsonify({'error': 'Materia no encontrada'}), 404
+
+    roster = storage.list_students_full()
+    students = [roster[sid] for sid in (sub.get('students') or [])
+                if sid in roster]
+    if not students:
+        return jsonify({'error': 'La materia no tiene estudiantes matriculados'}), 400
+
+    base = _public_base_url()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        creds = []
+        used_names = set()
+        for i, st in enumerate(students, 1):
+            token = st.get('token', '')
+            url = f'{base}/exam?token={token}'
+            label = _qr_label(sub, st, i)
+            fname = _unique_filename(label, used_names)
+            zf.writestr(f'{fname}.png', _qr_png(url, label))
+            creds.append(
+                f"{st.get('name', '')}\t{token}\t{url}\t{fname}.png")
+        zf.writestr('credenciales.txt', '\n'.join(creds) + '\n')
+    buf.seek(0)
+    return send_file(
+        buf, mimetype='application/zip', as_attachment=True,
+        download_name=f'credenciales-{subject_id}.zip')
+
+
+def _public_base_url():
+    base = os.environ.get('KODEX_PUBLIC_URL')
+    if base:
+        return base.rstrip('/')
+    url = request.host_url.rstrip('/')
+    host = request.host.split(':')[0]
+    if url.startswith('http://') and host not in ('localhost', '127.0.0.1'):
+        url = 'https://' + url[len('http://'):]
+    return url
+
+
+def _parse_student_lines(text):
+    """Parsea líneas de importación -> (entries, errors)."""
+    entries, errors = [], []
+    for lineno, line in enumerate((text or '').splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        parts = [p.strip() for p in re.split(r'[,;\t]', line) if p.strip()]
+        entry = None
+        if len(parts) >= 3:
+            entry = {
+                'last_name': parts[0],
+                'first_name': ' '.join(parts[1:-1]),
+                'email': parts[-1],
+                'name': ' '.join(parts[1:-1]) + ' ' + parts[0],
+            }
+        elif len(parts) == 2:
+            if '@' in parts[1]:
+                entry = {'name': parts[0], 'email': parts[1]}
+            else:
+                entry = {
+                    'last_name': parts[0], 'first_name': parts[1],
+                    'name': f'{parts[1]} {parts[0]}',
+                }
+        elif len(parts) == 1:
+            entry = {'name': parts[0]}
+        if entry:
+            entry['name'] = ' '.join(entry['name'].split())
+            if not entry['name']:
+                errors.append({'line': lineno, 'reason': 'Nombre vacío'})
+            else:
+                entries.append(entry)
+        else:
+            errors.append({'line': lineno, 'reason': 'Línea vacía o inválida'})
+    return entries, errors
+
+
+def _qr_label(subject, student, index):
+    """Etiqueta de archivo/QR según qr_template de la materia."""
+    tpl = (subject.get('qr_template') or '').strip() or '{subject}_{last}_{first}'
+    first = (student.get('first_name') or '').strip()
+    last = (student.get('last_name') or '').strip()
+    if ('{last}' in tpl or '{first}' in tpl) and not (first and last):
+        tpl = '{subject}_{name}'
+    email_user = (student.get('email') or '').split('@')[0]
+    values = {
+        'subject': storage._slugify(subject.get('name') or subject.get('id', '')),
+        'last': last, 'first': first,
+        'name': student.get('name', ''),
+        'email': email_user,
+    }
+    label = tpl
+    label = re.sub(r'\{index(?::0*(\d+)d)?\}',
+                   lambda m: f'{index:0{int(m.group(1) or 1)}d}', label)
+    for k, v in values.items():
+        label = label.replace('{' + k + '}', v)
+    label = re.sub(r'[^\w\-]+', '-', label, flags=re.UNICODE)
+    label = re.sub(r'-+', '-', label).strip('-').lower()
+    return label or f"alumno-{index:02d}"
+
+
+def _unique_filename(label, used):
+    name, n = label, 2
+    while name in used:
+        name = f'{label}-{n}'
+        n += 1
+    used.add(name)
+    return name
+
+
+def _qr_png(url, label):
+    """QR en PNG con la etiqueta debajo. Requiere qrcode[pil]."""
+    import qrcode
+    from PIL import Image, ImageDraw, ImageFont
+
+    qr = qrcode.make(url, box_size=8, border=2).convert('RGB')
+    try:
+        font = ImageFont.truetype('DejaVuSans.ttf', 14)
+    except OSError:
+        font = ImageFont.load_default()
+    tmp = Image.new('RGB', (1, 1))
+    d = ImageDraw.Draw(tmp)
+    tw = d.textlength(label, font=font)
+    w = max(qr.width, int(tw) + 16)
+    h = qr.height + 26
+    img = Image.new('RGB', (w, h), 'white')
+    img.paste(qr, ((w - qr.width) // 2, 0))
+    d = ImageDraw.Draw(img)
+    d.text(((w - tw) / 2, qr.height + 4), label, fill='black', font=font)
+    out = io.BytesIO()
+    img.save(out, format='PNG')
+    return out.getvalue()
 
 
 @bp.route('/admin/subjects/<subject_id>/students', methods=['POST'])
@@ -835,10 +1012,30 @@ def admin_create_student():
         return err
     data = request.get_json(silent=True) or {}
     try:
-        student = storage.create_student(data.get('name', ''))
+        student = storage.create_student(
+            data.get('name', ''),
+            email=data.get('email'),
+            first_name=data.get('first_name'),
+            last_name=data.get('last_name'),
+        )
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     return jsonify(student), 201
+
+
+@bp.route('/admin/students/<student_id>', methods=['POST'])
+def admin_update_student(student_id):
+    ctx, err = _require_staff()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    try:
+        student = storage.update_student(student_id, data)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    if not student:
+        return jsonify({'error': 'Estudiante no encontrado'}), 404
+    return jsonify(student)
 
 
 @bp.route('/admin/students/<student_id>', methods=['DELETE'])

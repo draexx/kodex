@@ -172,6 +172,30 @@ class AdminApp {
             <span>Matriculados: ${(s.students || []).length}</span>
             ${this.isAdmin ? '<button class="btn-copy btn-danger" id="deleteSubjectBtn">eliminar materia</button>' : ''}`;
         box.appendChild(div);
+
+        const tplRow = document.createElement('div');
+        tplRow.className = 'admin-add';
+        tplRow.innerHTML = `
+            <label style="font-size:12px;color:var(--text-dim,#8aa);">Plantilla QR:</label>
+            <input type="text" id="qrTemplateInput" style="flex:1;max-width:340px;"
+                placeholder="{subject}_{last}_{first}  · vars: {subject} {last} {first} {name} {email} {index}">
+            <button class="btn secondary" id="saveQrTemplateBtn">Guardar</button>`;
+        box.appendChild(tplRow);
+        const tplInput = tplRow.querySelector('#qrTemplateInput');
+        tplInput.value = s.qr_template || '';
+        tplRow.querySelector('#saveQrTemplateBtn').addEventListener('click', async () => {
+            try {
+                await this.api(`/admin/subjects/${encodeURIComponent(s.id)}`, {
+                    method: 'POST',
+                    body: JSON.stringify({ qr_template: tplInput.value.trim() || null })
+                });
+                s.qr_template = tplInput.value.trim() || null;
+                tplInput.style.borderColor = 'var(--ok,#3fb950)';
+                setTimeout(() => tplInput.style.borderColor = '', 1200);
+            } catch (error) {
+                alert(`Error: ${error.message}`);
+            }
+        });
         const del = document.getElementById('deleteSubjectBtn');
         if (del) {
             del.addEventListener('click', async () => {
@@ -254,8 +278,72 @@ class AdminApp {
             addRow.appendChild(sel);
             addRow.appendChild(addBtn);
             box.appendChild(addRow);
+
+            const credRow = document.createElement('div');
+            credRow.className = 'admin-add';
+            credRow.style.marginTop = '10px';
+            credRow.innerHTML = `
+                <button class="btn secondary" id="downloadCredsBtn">Descargar credenciales (ZIP con QR)</button>`;
+            box.appendChild(credRow);
+            credRow.querySelector('#downloadCredsBtn').addEventListener('click', () => {
+                this.downloadCredentials(s.id);
+            });
+
+            const imp = document.createElement('div');
+            imp.style.marginTop = '10px';
+            imp.innerHTML = `
+                <label style="font-size:12px;color:var(--text-dim,#8aa);">
+                    Importar alumnos — un por línea: <code>Apellido, Nombre, email</code>
+                    o <code>Nombre completo, email</code> o solo <code>Nombre</code></label>
+                <textarea id="importStudentsText" rows="4"
+                    placeholder="Pérez, Juan, juan@correo.com&#10;García María, maria@correo.com&#10;Solo Nombre"
+                    style="width:100%;margin-top:6px"></textarea>
+                <button class="btn primary" id="importStudentsBtn" style="margin-top:6px">Importar y matricular</button>
+                <span id="importStudentsMsg" style="margin-left:10px;font-size:13px"></span>`;
+            box.appendChild(imp);
+            imp.querySelector('#importStudentsBtn').addEventListener('click', async () => {
+                const text = imp.querySelector('#importStudentsText').value;
+                const msg = imp.querySelector('#importStudentsMsg');
+                msg.textContent = 'Importando...';
+                try {
+                    const res = await this.api(
+                        `/admin/subjects/${encodeURIComponent(s.id)}/students/import`,
+                        { method: 'POST', body: JSON.stringify({ text }) });
+                    const errs = (res.errors || []).length;
+                    msg.textContent = `${res.imported || 0} importados` +
+                        (errs ? `, ${errs} con error` : '');
+                    if (errs) console.warn('Errores de importación:', res.errors);
+                    imp.querySelector('#importStudentsText').value = '';
+                    await this.loadSubjectStudents();
+                    await this.loadSubjects();
+                    await this.loadStudents();
+                } catch (error) {
+                    msg.textContent = '';
+                    alert(`Error: ${error.message}`);
+                }
+            });
         } catch (error) {
             console.error('Error cargando matrícula:', error);
+        }
+    }
+
+    async downloadCredentials(subjectId) {
+        try {
+            const response = await fetch(
+                `${API_URL}/admin/subjects/${encodeURIComponent(subjectId)}/credentials.zip`,
+                { headers: this.headers() });
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                throw new Error(data.error || `HTTP ${response.status}`);
+            }
+            const blob = await response.blob();
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `credenciales-${subjectId}.zip`;
+            a.click();
+            URL.revokeObjectURL(a.href);
+        } catch (error) {
+            alert(`Error descargando credenciales: ${error.message}`);
         }
     }
 
@@ -265,7 +353,8 @@ class AdminApp {
         const teacherSel = document.getElementById('newSubjectTeacher');
         const body = {
             name,
-            description: document.getElementById('newSubjectDesc').value.trim()
+            description: document.getElementById('newSubjectDesc').value.trim(),
+            qr_template: document.getElementById('newSubjectQr').value.trim() || null
         };
         if (this.isAdmin && teacherSel.value) body.teacher_id = teacherSel.value;
         try {
@@ -275,6 +364,7 @@ class AdminApp {
             });
             document.getElementById('newSubjectName').value = '';
             document.getElementById('newSubjectDesc').value = '';
+            document.getElementById('newSubjectQr').value = '';
             this.currentSubjectId = subject.id;
             await this.loadSubjects();
         } catch (error) {
@@ -640,12 +730,20 @@ class AdminApp {
         const input = document.getElementById('newStudentName');
         const name = input.value.trim();
         if (!name) { alert('Escribe el nombre del estudiante'); return; }
+        const val = (id) => document.getElementById(id).value.trim() || null;
         try {
             const student = await this.api('/admin/students', {
                 method: 'POST',
-                body: JSON.stringify({ name })
+                body: JSON.stringify({
+                    name,
+                    first_name: val('newStudentFirst'),
+                    last_name: val('newStudentLast'),
+                    email: val('newStudentEmail'),
+                })
             });
             input.value = '';
+            ['newStudentFirst', 'newStudentLast', 'newStudentEmail']
+                .forEach(id => document.getElementById(id).value = '');
             this.allStudents[student.id] = student.name;
             const box = document.getElementById('newTokenBox');
             box.style.display = 'block';

@@ -85,9 +85,12 @@ python app.py
 | `GET/POST /admin/exams/<id>/questions` | staff | Preguntas del examen |
 | `DELETE /admin/questions/<id>` | staff | Eliminar pregunta |
 | `GET /admin/overview` | staff | Resumen de matriculados (`?exam=`) |
-| `POST /admin/students` | staff | Crear estudiante `{name}` → devuelve token |
+| `POST /admin/students` | staff | Crear estudiante `{name, email?, first_name?, last_name?}` → devuelve token |
+| `POST /admin/students/<id>` | staff | Actualizar datos del estudiante |
 | `DELETE /admin/students/<id>` | staff | Eliminar estudiante y sus respuestas |
 | `GET /admin/students/<id>` | staff | Detalle: respuestas, notas (`?exam=`) |
+| `POST /admin/subjects/<id>/students/import` | staff | Importación masiva `{text}` (ver abajo) |
+| `GET /admin/subjects/<id>/credentials.zip` | staff | ZIP con QR por alumno + `credenciales.txt` |
 | `POST /admin/grade` | staff | Calificación manual `{exam?, student_id, question_id, score}` |
 
 **Staff auth**: el header `X-Admin-Token` acepta el `ADMIN_TOKEN` de entorno
@@ -106,6 +109,16 @@ Headers: `X-Auth-Token` (token del estudiante), `X-Admin-Token` (profesor).
 - Crear, abrir/cerrar/borrador exámenes con ventana de tiempo
 - Agregar/eliminar preguntas por examen
 - Crear estudiantes: se genera el token automáticamente
+- **Importación masiva**: pegar lista `Apellido, Nombre, email` (o
+  `Nombre completo, email`, o solo `Nombre`) — crea y matricula en la materia
+- **Credenciales QR**: descarga un ZIP con un PNG por alumno. Cada QR
+  codifica `{base}/exam?token=...` — el alumno escanea y entra logueado.
+  La etiqueta/archivo sigue la **plantilla QR** de la materia
+  (`qr_template`, configurable por materia): variables `{subject}`
+  `{last}` `{first}` `{name}` `{email}` `{index}` (ej. `{subject}_{last}_{first}`,
+  `KX-{index:02d}`). Sin plantilla → `{subject}_{last}_{first}`,
+  y si el alumno no tiene nombre/apellido separados usa `{subject}_{name}`.
+- La URL pública del QR se puede fijar con `KODEX_PUBLIC_URL`
 - Tabla con calificación, pendientes y token copiable de cada alumno
 - Detalle por estudiante con calificación manual de preguntas de código
 - Un docente solo ve sus materias; el admin ve todo
@@ -114,13 +127,13 @@ Headers: `X-Auth-Token` (token del estudiante), `X-Admin-Token` (profesor).
 
 ```
 teachers(id, name, token, created_at)
-subjects(id, name, description, teacher_id→teachers, created_at)
+subjects(id, name, description, teacher_id→teachers, qr_template, created_at)
 subject_students(subject_id→subjects, student_id→students)  PK compuesta
 exams(id, subject_id→subjects, title, description, opens_at,
       closes_at, status, created_at)
 questions(id, exam_id→exams, section, position, question, points, type,
           answer_key JSON, test_cases JSON)
-students(id, name, token, created_at)
+students(id, name, first_name, last_name, email, token, created_at)
 answers(exam_id, student_id, question_id) PK compuesta,
         answer, submitted_at, graded, score, graded_by, graded_at
 ```
@@ -144,6 +157,7 @@ Los tests usan un storage JSON aislado en tmp — no requieren base de datos.
 | `DATABASE_URL` | Connection string PostgreSQL (Neon). Vacío = modo JSON |
 | `STORAGE_BACKEND` | `json` o `db` para forzar backend |
 | `ADMIN_TOKEN` | Token superadmin: ve todo, gestiona docentes |
+| `KODEX_PUBLIC_URL` | URL base pública para los QR de credenciales (ej. `https://kodex.midominio.com`) |
 | `ROSTER_FILE` / `ROSTER_JSON` | Lista de estudiantes (archivo o JSON inline) |
 | `TEACHERS_FILE` `SUBJECTS_FILE` `EXAMS_FILE` `QUESTIONS_FILE` `ANSWERS_FILE` | Archivos JSON del modo local |
 | `LEGACY_QUESTIONS_FILE` | JSON de preguntas formato antiguo (solo migración) |

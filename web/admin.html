@@ -36,6 +36,7 @@
                 <div class="admin-add">
                     <input type="text" id="newSubjectName" placeholder="Nombre de la materia">
                     <input type="text" id="newSubjectDesc" placeholder="Descripción (opcional)">
+                    <input type="text" id="newSubjectQr" placeholder="Plantilla QR (opcional)">
                     <select id="newSubjectTeacher" style="display:none;"></select>
                     <button id="addSubjectBtn" class="btn primary">Crear materia</button>
                 </div>
@@ -93,6 +94,9 @@
                 <h2>Agregar estudiante</h2>
                 <div class="admin-add">
                     <input type="text" id="newStudentName" placeholder="Nombre completo del estudiante">
+                    <input type="text" id="newStudentFirst" placeholder="Nombre (opcional)">
+                    <input type="text" id="newStudentLast" placeholder="Apellido (opcional)">
+                    <input type="email" id="newStudentEmail" placeholder="Email (opcional)">
                     <button id="addStudentBtn" class="btn primary">Agregar</button>
                 </div>
                 <div id="newTokenBox" class="token-box" style="display: none;"></div>
