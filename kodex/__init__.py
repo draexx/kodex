@@ -33,11 +33,15 @@ def create_app():
     from .api import bp
     app.register_blueprint(bp)
 
-    STATIC_FILES = {'app.js', 'styles.css'}
+    STATIC_FILES = {'app.js', 'styles.css', 'admin.js'}
 
     @app.route('/')
     def index():
         return send_from_directory(WEB_DIR, 'index.html')
+
+    @app.route('/admin')
+    def admin():
+        return send_from_directory(WEB_DIR, 'admin.html')
 
     @app.route('/<path:filename>')
     def static_files(filename):

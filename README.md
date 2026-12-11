@@ -62,8 +62,22 @@ python app.py
 | `GET /questions` | alumno o admin | Preguntas (admin ve `answer_key`/`test_cases`) |
 | `POST /submit` | `X-Auth-Token` | `{answers: {qid: texto}}` en lote |
 | `GET /grade/<id>` | dueño o `X-Admin-Token` | Calificación con `total_score`, `percentage` |
+| `GET /admin` | — | Panel del profesor (web) |
+| `GET /admin/overview` | `X-Admin-Token` | Resumen de todos los estudiantes |
+| `POST /admin/students` | `X-Admin-Token` | Crear estudiante `{name}` → devuelve token |
+| `DELETE /admin/students/<id>` | `X-Admin-Token` | Eliminar estudiante y sus respuestas |
+| `GET /admin/students/<id>` | `X-Admin-Token` | Detalle: respuestas, notas, pendientes |
+| `POST /admin/grade` | `X-Admin-Token` | Calificación manual `{student_id, question_id, score}` |
 
 Headers: `X-Auth-Token` (token del estudiante), `X-Admin-Token` (profesor).
+
+### Panel del profesor (`/admin`)
+
+- Login con `ADMIN_TOKEN`
+- Crear estudiantes: se genera el token automáticamente (ya no hace falta
+  editar `students.json` ni redesplegar)
+- Tabla con calificación, pendientes y token copiable de cada alumno
+- Detalle por estudiante con calificación manual de preguntas de código
 
 ## Pruebas
 
@@ -93,8 +107,10 @@ kodex/               # Paquete principal
 ├── api.py           # Blueprint: /auth /students /questions /submit /grade
 └── storage.py       # Capa de almacenamiento JSON / PostgreSQL
 web/                 # Frontend estático (servido por Flask en producción)
-├── index.html
+├── index.html       # Examen del estudiante
 ├── app.js
+├── admin.html       # Panel del profesor
+├── admin.js
 └── styles.css
 tests/
 └── test_api.py      # Tests pytest (20 tests, storage JSON aislado)

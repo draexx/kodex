@@ -19,7 +19,7 @@ ANSWERS_FILE = os.environ.get('STUDENTS_FILE', os.path.join(DATA_DIR, 'students_
 ROSTER_FILE = os.environ.get('ROSTER_FILE', os.path.join(DATA_DIR, 'students.json'))
 ROSTER_JSON = os.environ.get('ROSTER_JSON')
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 
 # ---------------------------------------------------------------------------
@@ -362,3 +362,99 @@ def save_grades(student_id, grades):
                 bucket[qid]['score'] = g['score']
                 bucket[qid]['graded'] = g['graded']
         _write_json_atomic(ANSWERS_FILE, data)
+
+
+# ---------------------------------------------------------------------------
+# Administración de estudiantes (dashboard del profesor)
+# ---------------------------------------------------------------------------
+
+def list_students_full():
+    """{id: {'name', 'token'}} — incluye tokens (solo admin)."""
+    if _use_db():
+        s = _db()
+        try:
+            return {
+                st.id: {'name': st.name, 'token': st.token}
+                for st in s.query(_models['Student']).all()
+            }
+        finally:
+            s.close()
+    return dict(_roster_json())
+
+
+def _next_student_id(roster):
+    ids = []
+    for sid in roster:
+        try:
+            ids.append(int(sid))
+        except (TypeError, ValueError):
+            pass
+    return str(max(ids) + 1) if ids else '1'
+
+
+def create_student(name):
+    """Crea un estudiante con token autogenerado. Devuelve {'id','name','token'}."""
+    name = (name or '').strip()
+    if not name:
+        raise ValueError('El nombre es requerido')
+    token = secrets.token_hex(8)
+
+    if _use_db():
+        s = _db()
+        try:
+            Student = _models['Student']
+            new_id = _next_student_id({st.id: {} for st in s.query(Student).all()})
+            while s.query(Student).filter_by(id=new_id).first():
+                new_id = str(int(new_id) + 1)
+            s.add(Student(id=new_id, name=name, token=token))
+            s.commit()
+            return {'id': new_id, 'name': name, 'token': token}
+        finally:
+            s.close()
+
+    if ROSTER_JSON:
+        raise ValueError(
+            'No se pueden crear estudiantes con ROSTER_JSON definido; '
+            'use ROSTER_FILE o base de datos'
+        )
+    with _lock:
+        roster = _roster_json()
+        new_id = _next_student_id(roster)
+        while new_id in roster:
+            new_id = str(int(new_id) + 1)
+        roster[new_id] = {'name': name, 'token': token}
+        _write_json_atomic(ROSTER_FILE, roster)
+        return {'id': new_id, 'name': name, 'token': token}
+
+
+def delete_student(student_id):
+    """Elimina estudiante y sus respuestas. False si no existe."""
+    student_id = str(student_id)
+    if _use_db():
+        s = _db()
+        try:
+            Student, Answer = _models['Student'], _models['Answer']
+            st = s.query(Student).filter_by(id=student_id).first()
+            if not st:
+                return False
+            s.query(Answer).filter_by(student_id=student_id).delete()
+            s.delete(st)
+            s.commit()
+            return True
+        finally:
+            s.close()
+    if ROSTER_JSON:
+        raise ValueError(
+            'No se pueden eliminar estudiantes con ROSTER_JSON definido; '
+            'use ROSTER_FILE o base de datos'
+        )
+    with _lock:
+        roster = _roster_json()
+        if student_id not in roster:
+            return False
+        del roster[student_id]
+        _write_json_atomic(ROSTER_FILE, roster)
+        answers = _answers_json()
+        answers.pop(student_id, None)
+        _write_json_atomic(ANSWERS_FILE, answers)
+        return True

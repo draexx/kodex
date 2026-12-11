@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KODEX - Panel del Profesor</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>KODEX — Panel del Profesor</h1>
+            <div class="student-info" id="loginBox">
+                <input type="password" id="adminToken" placeholder="Token de administrador" autocomplete="off">
+                <button id="loginBtn" class="btn primary">Ingresar</button>
+            </div>
+            <div class="student-info" id="adminBar" style="display: none;">
+                <span id="adminLabel">Administrador</span>
+                <a href="/" class="btn secondary" style="text-decoration:none;">Ver examen</a>
+                <button id="logoutBtn" class="btn secondary">Salir</button>
+            </div>
+        </header>
+
+        <main id="dashboard" style="display: none;">
+            <section class="section">
+                <h2>Agregar estudiante</h2>
+                <div class="admin-add">
+                    <input type="text" id="newStudentName" placeholder="Nombre completo del estudiante">
+                    <button id="addStudentBtn" class="btn primary">Agregar</button>
+                </div>
+                <div id="newTokenBox" class="token-box" style="display: none;"></div>
+            </section>
+
+            <section class="section">
+                <h2>Estudiantes</h2>
+                <div id="studentsTable"></div>
+            </section>
+
+            <section class="section" id="detailSection" style="display: none;">
+                <h2 id="detailTitle">Detalle del estudiante</h2>
+                <div id="detailContent"></div>
+                <button id="closeDetailBtn" class="btn secondary">Cerrar detalle</button>
+            </section>
+        </main>
+    </div>
+    <script>
+        // same-origin en producción; en dev local apunta a Flask :5000
+        const _isLocalDev = location.protocol === 'file:' ||
+            (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '5000');
+        window.API_URL = window.API_URL || (_isLocalDev ? 'http://127.0.0.1:5000' : '');
+    </script>
+    <script src="admin.js"></script>
+</body>
+</html>

@@ -121,3 +121,54 @@ select:disabled {
 .grade-table th {
     background-color: #f2f2f2;
 }
+
+/* Panel de administración */
+.admin-add {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 15px;
+}
+
+.admin-add input[type="text"] {
+    flex: 1;
+    max-width: 400px;
+}
+
+.token-box {
+    background: #eaf6ff;
+    border: 1px solid #b3d9f2;
+    border-radius: 6px;
+    padding: 12px;
+    margin-top: 10px;
+}
+
+.btn-copy {
+    background: #ecf0f1;
+    border: 1px solid #bdc3c7;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    margin-left: 6px;
+}
+
+.btn-copy:hover {
+    background: #dfe6e9;
+}
+
+.btn-danger {
+    color: #c0392b;
+    border-color: #e6b0aa;
+}
+
+.btn-danger:hover {
+    background: #fdedec;
+}
+
+code {
+    background: #f4f4f4;
+    padding: 2px 5px;
+    border-radius: 3px;
+    font-size: 13px;
+    user-select: all;
+}

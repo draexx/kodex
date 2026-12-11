@@ -240,3 +240,127 @@ def test_resubmit_resets_grading(client):
     data = client.get('/grade/1', headers=auth('tok-ana')).get_json()
     assert data['answers']['t1']['graded'] is True  # re-calificada
     assert data['answers']['t1']['score'] == 0      # sin keywords
+
+
+# --- Panel de administrador ---
+
+ADMIN = {'X-Admin-Token': 'admin-secret'}
+
+
+@pytest.fixture
+def admin_env(env, monkeypatch):
+    monkeypatch.setenv('ADMIN_TOKEN', 'admin-secret')
+    return env
+
+
+def test_admin_requires_token(client, admin_env):
+    assert client.get('/admin/overview').status_code == 403
+    assert client.get('/admin/overview', headers={'X-Admin-Token': 'wrong'}).status_code == 403
+    assert client.get('/admin/overview', headers=ADMIN).status_code == 200
+
+
+def test_admin_overview(client, admin_env):
+    _submit(client, 'tok-ana', {'t1': 'tipo abstracto de datos'})
+    data = client.get('/admin/overview', headers=ADMIN).get_json()
+    assert len(data['students']) == 2
+    ana = next(s for s in data['students'] if s['id'] == '1')
+    assert ana['name'] == 'Ana Prueba'
+    assert ana['token'] == 'tok-ana'
+    assert ana['total_score'] == 10
+    assert data['max_score'] == 30
+
+
+def test_admin_create_student(client, admin_env):
+    response = client.post('/admin/students', json={'name': 'Carlos Nuevo'}, headers=ADMIN)
+    assert response.status_code == 201
+    student = response.get_json()
+    assert student['name'] == 'Carlos Nuevo'
+    assert student['id'] == '3'  # max(1,2)+1
+    assert len(student['token']) == 16
+
+    # el token generado permite login
+    auth_resp = client.post('/auth', json={'token': student['token']})
+    assert auth_resp.status_code == 200
+    assert auth_resp.get_json()['name'] == 'Carlos Nuevo'
+
+
+def test_admin_create_student_empty_name(client, admin_env):
+    response = client.post('/admin/students', json={'name': '   '}, headers=ADMIN)
+    assert response.status_code == 400
+
+
+def test_admin_delete_student(client, admin_env):
+    _submit(client, 'tok-ana', {'t1': 'tipo abstracto de datos'})
+    response = client.delete('/admin/students/1', headers=ADMIN)
+    assert response.status_code == 200
+    assert client.get('/grade/1', headers=auth('tok-ana')).status_code == 404
+    # ya no puede autenticarse
+    assert client.post('/auth', json={'token': 'tok-ana'}).status_code == 401
+
+
+def test_admin_delete_student_not_found(client, admin_env):
+    assert client.delete('/admin/students/999', headers=ADMIN).status_code == 404
+
+
+def test_admin_student_detail(client, admin_env):
+    _submit(client, 'tok-ana', {'t1': 'tipo abstracto de datos', 'p1': 'class Deque: pass'})
+    data = client.get('/admin/students/1', headers=ADMIN).get_json()
+    assert data['name'] == 'Ana Prueba'
+    assert data['total_score'] == 10
+    assert data['pending'] == 1
+    answers = {a['question_id']: a for a in data['answers']}
+    assert answers['t1']['graded'] is True
+    assert answers['p1']['graded'] is False
+
+
+def test_admin_manual_grade(client, admin_env):
+    _submit(client, 'tok-ana', {'p1': 'class MiDeque: pass'})
+    response = client.post('/admin/grade', json={
+        'student_id': '1', 'question_id': 'p1', 'score': 18
+    }, headers=ADMIN)
+    assert response.status_code == 200
+
+    detail = client.get('/admin/students/1', headers=ADMIN).get_json()
+    assert detail['total_score'] == 18
+    p1 = next(a for a in detail['answers'] if a['question_id'] == 'p1')
+    assert p1['graded'] is True
+    assert p1['score'] == 18
+
+
+def test_admin_manual_grade_validations(client, admin_env):
+    _submit(client, 'tok-ana', {'p1': 'codigo'})
+    h = ADMIN
+    # score > puntos (20)
+    assert client.post('/admin/grade', json={
+        'student_id': '1', 'question_id': 'p1', 'score': 25
+    }, headers=h).status_code == 400
+    # score negativo
+    assert client.post('/admin/grade', json={
+        'student_id': '1', 'question_id': 'p1', 'score': -1
+    }, headers=h).status_code == 400
+    # pregunta inexistente
+    assert client.post('/admin/grade', json={
+        'student_id': '1', 'question_id': 'xx', 'score': 5
+    }, headers=h).status_code == 400
+    # estudiante sin respuesta a esa pregunta
+    assert client.post('/admin/grade', json={
+        'student_id': '1', 'question_id': 't1', 'score': 5
+    }, headers=h).status_code == 404
+    # pregunta sin responder por el alumno
+    _submit(client, 'tok-beto', {'t1': 'tipo abstracto de datos'})
+    assert client.post('/admin/grade', json={
+        'student_id': '2', 'question_id': 'p1', 'score': 5
+    }, headers=h).status_code == 404
+
+
+def test_manual_grade_survives_student_grade_view(client, admin_env):
+    """La calificación manual del profesor no se pierde al ver /grade."""
+    _submit(client, 'tok-ana', {'p1': 'codigo deque'})
+    client.post('/admin/grade', json={
+        'student_id': '1', 'question_id': 'p1', 'score': 15
+    }, headers=ADMIN)
+    # el alumno consulta su nota
+    data = client.get('/grade/1', headers=auth('tok-ana')).get_json()
+    assert data['answers']['p1']['score'] == 15
+    assert data['answers']['p1']['graded'] is True
+    assert data['total_score'] == 15
