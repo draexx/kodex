@@ -14,14 +14,14 @@
 <body>
     <div class="admin-layout">
         <!-- Sidebar -->
-        <aside class="sidebar" id="sidebar>
+        <aside class="sidebar" id="sidebar" style="display:none;">
             <div class="sidebar-brand">
                 <img src="/pc-monogram.svg" alt="PC">
                 <span>KODEX</span>
             </div>
             <nav class="sidebar-nav">
                 <button class="nav-item active" data-section="materias">Materias</button>
-                <button class="nav-item" data-section="docentes" id="navDocentes>Docentes</button>
+                <button class="nav-item" data-section="docentes" id="navDocentes" style="display:none;">Docentes</button>
                 <button class="nav-item" data-section="examenes">Exámenes</button>
                 <button class="nav-item" data-section="preguntas">Preguntas</button>
                 <button class="nav-item" data-section="estudiantes">Estudiantes</button>
@@ -54,7 +54,7 @@
                         <input type="text" id="newSubjectName" placeholder="Nombre de la materia">
                         <input type="text" id="newSubjectDesc" placeholder="Descripción (opcional)">
                         <input type="text" id="newSubjectQr" placeholder="Plantilla QR (opcional)">
-                        <select id="newSubjectTeacher></select>
+                        <select id="newSubjectTeacher" style="display:none;"></select>
                         <button id="addSubjectBtn" class="btn primary">Crear materia</button>
                     </div>
                     <div id="subjectInfo"></div>

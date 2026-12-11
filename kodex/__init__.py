@@ -51,7 +51,10 @@ def create_app():
     @app.route('/<path:filename>')
     def static_files(filename):
         if filename in STATIC_FILES:
-            return send_from_directory(WEB_DIR, filename)
+            resp = send_from_directory(WEB_DIR, filename)
+            # sin cache agresivo: el navegador revalida en cada carga
+            resp.headers['Cache-Control'] = 'no-cache'
+            return resp
         return jsonify({'error': 'Recurso no encontrado'}), 404
 
     @app.errorhandler(404)
