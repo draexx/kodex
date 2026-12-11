@@ -406,6 +406,17 @@ def _ensure_schema():
     tables = set(insp.get_table_names())
     log.info('ensure_schema: tablas=%s', sorted(tables))
 
+    # students sin created_at (schema intermedio). Va ANTES de las
+    # migraciones: si una falla, /auth sigue funcionando.
+    if 'students' in tables:
+        cols = {c['name'] for c in insp.get_columns('students')}
+        if 'created_at' not in cols:
+            log.info('ensure_schema: agregando students.created_at')
+            with _engine.begin() as conn:
+                conn.execute(text('ALTER TABLE students ADD COLUMN created_at FLOAT'))
+            insp = inspect(_engine)
+            tables = set(insp.get_table_names())
+
     # Migracion legacy v1: questions/answers sin exam_id
     if 'questions' in tables:
         cols = {c['name'] for c in insp.get_columns('questions')}
@@ -414,18 +425,6 @@ def _ensure_schema():
             _migrate_legacy_db()
             insp = inspect(_engine)
             tables = set(insp.get_table_names())
-
-    # students sin created_at (schema intermedio).
-    # Va ANTES de las migraciones de exams: si una falla, el fix de
-    # students igual queda aplicado y /auth no se rompe.
-    insp = inspect(_engine)
-    tables = set(insp.get_table_names())
-    if 'students' in tables:
-        cols = {c['name'] for c in insp.get_columns('students')}
-        if 'created_at' not in cols:
-            log.info('ensure_schema: agregando students.created_at')
-            with _engine.begin() as conn:
-                conn.execute(text('ALTER TABLE students ADD COLUMN created_at FLOAT'))
 
     # v2 -> v3: exams sin subject_id
     insp = inspect(_engine)
@@ -466,12 +465,20 @@ def _json_dumps(value):
 
 
 def _migrate_legacy_db():
-    """migrate schema v1 -> v3 preservando datos."""
-    from sqlalchemy import text
+    """Migra schema v1 -> v3 preservando datos. Reanudable si falla a medias."""
+    from sqlalchemy import inspect, text
     s = _Session()
     try:
-        s.execute(text('ALTER TABLE questions RENAME TO _questions_old'))
-        s.execute(text('ALTER TABLE answers RENAME TO _answers_old'))
+        existing = set(inspect(_engine).get_table_names())
+        # Si una ejecucion anterior fallo despues del rename, las tablas
+        # _*_old ya existen: no renombrar de nuevo, solo continuar.
+        if '_questions_old' not in existing:
+            s.execute(text('ALTER TABLE questions RENAME TO _questions_old'))
+        if '_answers_old' not in existing:
+            s.execute(text('ALTER TABLE answers RENAME TO _answers_old'))
+        # Commit de los renames: create_all usa otra conexion y no veria
+        # los ALTER sin commitear, por lo que no crearia las tablas nuevas.
+        s.commit()
         _Base.metadata.create_all(_engine)  # crea tablas nuevas
 
         exam_id = DEFAULT_EXAM_ID
@@ -483,19 +490,26 @@ def _migrate_legacy_db():
         s.execute(text(
             "INSERT INTO exams (id, subject_id, title, description, opens_at,"
             " closes_at, status, created_at) VALUES (:id, :sid, 'Examen general',"
-            " NULL, NULL, NULL, 'open', :now)"),
+            " NULL, NULL, NULL, 'open', :now)"
+            " ON CONFLICT (id) DO NOTHING"),
             {'id': exam_id, 'sid': DEFAULT_SUBJECT_ID, 'now': time.time()})
+        s.execute(text(
+            "INSERT INTO subject_students (subject_id, student_id)"
+            " SELECT :sid, CAST(id AS TEXT) FROM students"
+            " ON CONFLICT (subject_id, student_id) DO NOTHING"),
+            {'sid': DEFAULT_SUBJECT_ID})
 
-        old_questions = s.execute(text('SELECT * FROM _questions_old')).fetchall()
-        colnames = [d[0] for d in s.execute(text('SELECT * FROM _questions_old LIMIT 1')).description] if old_questions else []
-        for idx, row in enumerate(old_questions):
-            mapping = dict(zip(colnames, row)) if colnames else {}
+        qres = s.execute(text('SELECT * FROM _questions_old'))
+        colnames = list(qres.keys())
+        for idx, row in enumerate(qres.fetchall()):
+            mapping = dict(zip(colnames, row))
             qid = str(mapping.get('id'))
             section = mapping.get('section') or 'general'
             s.execute(text(
                 "INSERT INTO questions (id, exam_id, section, position, question,"
                 " points, type, answer_key, test_cases) VALUES (:id, :eid, :sec,"
-                " :pos, :q, :pts, :typ, :ak, :tc)"), {
+                " :pos, :q, :pts, :typ, :ak, :tc)"
+                " ON CONFLICT (id) DO NOTHING"), {
                 'id': qid, 'eid': exam_id, 'sec': section, 'pos': idx,
                 'q': mapping.get('question', ''), 'pts': mapping.get('points', 0),
                 'typ': mapping.get('type', 'text'),
@@ -503,22 +517,23 @@ def _migrate_legacy_db():
                 'tc': _json_dumps(mapping.get('test_cases')),
             })
 
-        old_answers = s.execute(text('SELECT * FROM _answers_old')).fetchall()
-        acols = [d[0] for d in s.execute(text('SELECT * FROM _answers_old LIMIT 1')).description] if old_answers else []
-        for row in old_answers:
-            m = dict(zip(acols, row)) if acols else {}
+        ares = s.execute(text('SELECT * FROM _answers_old'))
+        acols = list(ares.keys())
+        for row in ares.fetchall():
+            m = dict(zip(acols, row))
             s.execute(text(
                 "INSERT INTO answers (exam_id, student_id, question_id, answer,"
                 " submitted_at, graded, score, graded_by, graded_at) VALUES"
-                " (:eid, :sid, :qid, :ans, :ts, :gr, :sc, NULL, NULL)"), {
+                " (:eid, :sid, :qid, :ans, :ts, :gr, :sc, NULL, NULL)"
+                " ON CONFLICT (exam_id, student_id, question_id) DO NOTHING"), {
                 'eid': exam_id, 'sid': str(m.get('student_id')),
                 'qid': str(m.get('question_id')), 'ans': m.get('answer'),
                 'ts': m.get('timestamp') or m.get('submitted_at'),
                 'gr': bool(m.get('graded')), 'sc': m.get('score', 0),
             })
 
-        s.execute(text('DROP TABLE _questions_old'))
-        s.execute(text('DROP TABLE _answers_old'))
+        s.execute(text('DROP TABLE IF EXISTS _questions_old'))
+        s.execute(text('DROP TABLE IF EXISTS _answers_old'))
         s.commit()
     except Exception:
         s.rollback()
