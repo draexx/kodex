@@ -205,3 +205,62 @@ code {
     font-size: 13px;
     user-select: all;
 }
+.subject-card {
+    margin-bottom: 20px;
+}
+
+.subject-desc {
+    color: #666;
+    margin: 4px 0 12px;
+}
+
+.exam-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-top: 1px solid #eee;
+}
+
+.exam-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.exam-meta {
+    font-size: 13px;
+    color: #888;
+}
+
+.empty-msg {
+    color: #888;
+    font-style: italic;
+}
+
+.enroll-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.enroll-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #eef2ff;
+    border-radius: 14px;
+    padding: 4px 10px;
+    font-size: 13px;
+}
+
+.enroll-chip button {
+    border: none;
+    background: none;
+    cursor: pointer;
+    font-size: 15px;
+    color: #c0392b;
+    padding: 0 2px;
+}

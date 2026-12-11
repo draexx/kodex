@@ -1,13 +1,17 @@
 """
 Capa de almacenamiento para KODEX.
 
-Schema v2 (multi-examen):
-- exams:      id, title, description, opens_at, closes_at, status, created_at
-- questions:  id, exam_id, section, position, question, points, type,
-              answer_key, test_cases
-- students:   id, name, token, created_at   (roster global)
-- answers:    (exam_id, student_id, question_id), answer, submitted_at,
-              graded, score, graded_by, graded_at
+Schema v3 (materias -> examenes -> preguntas):
+- teachers:        id, name, token, created_at
+- subjects:        id, name, description, teacher_id, created_at
+- subject_students:(subject_id, student_id)  -- matricula
+- exams:           id, subject_id, title, description, opens_at,
+                   closes_at, status, created_at
+- questions:       id, exam_id, section, position, question, points,
+                   type, answer_key, test_cases
+- students:        id, name, token, created_at   (roster global)
+- answers:         (exam_id, student_id, question_id), answer,
+                   submitted_at, graded, score, graded_by, graded_at
 
 Backends:
 - JSON: archivos en data/ (desarrollo, tests). Activo por defecto.
@@ -25,13 +29,16 @@ DATA_DIR = os.path.join(BASE_DIR, 'data')
 
 LEGACY_QUESTIONS_FILE = os.environ.get(
     'LEGACY_QUESTIONS_FILE', os.path.join(DATA_DIR, 'questions_data.json'))
+TEACHERS_FILE = os.environ.get('TEACHERS_FILE', os.path.join(DATA_DIR, 'teachers.json'))
+SUBJECTS_FILE = os.environ.get('SUBJECTS_FILE', os.path.join(DATA_DIR, 'subjects.json'))
 EXAMS_FILE = os.environ.get('EXAMS_FILE', os.path.join(DATA_DIR, 'exams.json'))
 QUESTIONS_FILE = os.environ.get('QUESTIONS_FILE', os.path.join(DATA_DIR, 'questions.json'))
-ANSWERS_FILE = os.environ.get('STUDENTS_FILE', os.path.join(DATA_DIR, 'answers.json'))
+ANSWERS_FILE = os.environ.get('ANSWERS_FILE', os.path.join(DATA_DIR, 'answers.json'))
 ROSTER_FILE = os.environ.get('ROSTER_FILE', os.path.join(DATA_DIR, 'students.json'))
 ROSTER_JSON = os.environ.get('ROSTER_JSON')
 
 DEFAULT_EXAM_ID = 'general'
+DEFAULT_SUBJECT_ID = 'general'
 _lock = threading.RLock()
 
 
@@ -97,9 +104,13 @@ def _roster_json():
 
 
 # ---------------------------------------------------------------------------
-# Backend JSON — stores normalizados (espejo del schema v2)
+# Backend JSON — stores normalizados (espejo del schema v3)
 # ---------------------------------------------------------------------------
-# exams.json:     {exam_id: {title, description, opens_at, closes_at, status, created_at}}
+# teachers.json:  {tid: {name, token, created_at}}
+# subjects.json:  {sid: {name, description, teacher_id, created_at,
+#                        students: [student_id, ...]}}
+# exams.json:     {eid: {subject_id, title, description, opens_at,
+#                        closes_at, status, created_at}}
 # questions.json: {qid: {exam_id, section, position, question, points, type,
 #                        answer_key, test_cases}}
 # answers.json:   {exam_id: {student_id: {qid: {answer, submitted_at, graded,
@@ -126,28 +137,52 @@ def _looks_like_legacy_answers(data, exam_ids):
 
 
 def _migrate_json_files():
-    """Convierte files JSON legacy al schema v2. Idempotente."""
+    """Convierte files JSON legacy (v1/v2) al schema v3. Idempotente."""
     global _json_migrated
     if _json_migrated:
         return
     _json_migrated = True
 
+    teachers = _read_json(TEACHERS_FILE, {})
+    subjects = _read_json(SUBJECTS_FILE, {})
     exams = _read_json(EXAMS_FILE, {})
     questions = _read_json(QUESTIONS_FILE, {})
     answers = _read_json(ANSWERS_FILE, {})
 
-    # 1) Examen por defecto si no hay ninguno
+    now = time.time()
+
+    # 1) Materia por defecto si no hay ninguna.
+    #    Auto-matricula a todo el roster para no dejar a nadie fuera
+    #    tras migrar desde schema v2 (todos podian rendir el examen).
+    if not subjects:
+        subjects[DEFAULT_SUBJECT_ID] = {
+            'name': 'General',
+            'description': '',
+            'teacher_id': None,
+            'created_at': now,
+            'students': list(_normalize_roster(_raw_roster()).keys()),
+        }
+
+    # 2) Examen por defecto si no hay ninguno
     if not exams:
         exams[DEFAULT_EXAM_ID] = {
+            'subject_id': DEFAULT_SUBJECT_ID,
             'title': 'Examen general',
             'description': '',
             'opens_at': None,
             'closes_at': None,
             'status': 'open',
-            'created_at': time.time(),
+            'created_at': now,
         }
 
-    # 2) Preguntas: formato viejo {section: [...]} -> {qid: {...}}
+    # 3) v2 -> v3: exams sin subject_id
+    dirty_exams = False
+    for eid, e in exams.items():
+        if 'subject_id' not in e or e.get('subject_id') not in subjects:
+            e['subject_id'] = DEFAULT_SUBJECT_ID
+            dirty_exams = True
+
+    # 4) Preguntas: formato viejo {section: [...]} -> {qid: {...}}
     if not questions:
         legacy = _legacy_questions_data()
         if legacy and any(isinstance(v, list) for v in legacy.values()):
@@ -165,7 +200,7 @@ def _migrate_json_files():
                         'test_cases': q.get('test_cases'),
                     }
 
-    # 3) Respuestas: {sid: {qid: entry}} -> {exam_id: {sid: {qid: entry}}}
+    # 5) Respuestas: {sid: {qid: entry}} -> {exam_id: {sid: {qid: entry}}}
     if _looks_like_legacy_answers(answers, set(exams.keys())):
         migrated = {DEFAULT_EXAM_ID: {}}
         for sid, qs in answers.items():
@@ -181,11 +216,29 @@ def _migrate_json_files():
                 }
         answers = migrated
 
-    _write_json_atomic(EXAMS_FILE, exams)
+    # 6) Normalizar subjects: asegurar lista 'students'
+    for s in subjects.values():
+        if not isinstance(s.get('students'), list):
+            s['students'] = []
+
+    _write_json_atomic(TEACHERS_FILE, teachers)
+    _write_json_atomic(SUBJECTS_FILE, subjects)
+    if dirty_exams or exams:
+        _write_json_atomic(EXAMS_FILE, exams)
     if questions:
         _write_json_atomic(QUESTIONS_FILE, questions)
     if answers:
         _write_json_atomic(ANSWERS_FILE, answers)
+
+
+def _teachers_json():
+    _migrate_json_files()
+    return _read_json(TEACHERS_FILE, {})
+
+
+def _subjects_json():
+    _migrate_json_files()
+    return _read_json(SUBJECTS_FILE, {})
 
 
 def _exams_json():
@@ -226,6 +279,23 @@ def _next_id(store, prefix='q'):
     return f'{prefix}{max(nums) + 1 if nums else 1}'
 
 
+def _unique_id(store, base):
+    """Devuelve base o base-N libre en store."""
+    candidate, n = base, 1
+    while candidate in store:
+        n += 1
+        candidate = f'{base}-{n}'
+    return candidate
+
+
+def _slugify(title):
+    import re
+    import unicodedata
+    t = unicodedata.normalize('NFKD', title).encode('ascii', 'ignore').decode()
+    t = re.sub(r'[^a-zA-Z0-9]+', '-', t).strip('-').lower()
+    return t or 'exam'
+
+
 # ---------------------------------------------------------------------------
 # Backend PostgreSQL
 # ---------------------------------------------------------------------------
@@ -245,9 +315,30 @@ def _db():
 
         _Base = declarative_base()
 
+        class Teacher(_Base):
+            __tablename__ = 'teachers'
+            id = Column(String(64), primary_key=True)
+            name = Column(String(200), nullable=False)
+            token = Column(String(64), unique=True, nullable=False, index=True)
+            created_at = Column(Float)
+
+        class Subject(_Base):
+            __tablename__ = 'subjects'
+            id = Column(String(64), primary_key=True)
+            name = Column(String(200), nullable=False)
+            description = Column(Text)
+            teacher_id = Column(String(64), ForeignKey('teachers.id'))
+            created_at = Column(Float)
+
+        class SubjectStudent(_Base):
+            __tablename__ = 'subject_students'
+            subject_id = Column(String(64), ForeignKey('subjects.id'), primary_key=True)
+            student_id = Column(String(32), ForeignKey('students.id'), primary_key=True)
+
         class Exam(_Base):
             __tablename__ = 'exams'
             id = Column(String(64), primary_key=True)
+            subject_id = Column(String(64), ForeignKey('subjects.id'), nullable=False, index=True)
             title = Column(String(200), nullable=False)
             description = Column(Text)
             opens_at = Column(Float)
@@ -286,7 +377,9 @@ def _db():
             graded_by = Column(String(100))
             graded_at = Column(Float)
 
-        _models = {'Exam': Exam, 'Question': Question,
+        _models = {'Teacher': Teacher, 'Subject': Subject,
+                   'SubjectStudent': SubjectStudent,
+                   'Exam': Exam, 'Question': Question,
                    'Student': Student, 'Answer': Answer}
         _engine = create_engine(os.environ['DATABASE_URL'], pool_pre_ping=True)
         _Session = sessionmaker(bind=_engine)
@@ -296,18 +389,43 @@ def _db():
 
 
 def _ensure_schema():
-    """Crea tablas nuevas y migra el schema legacy (questions/answers planos)."""
+    """Crea tablas nuevas y migra schemas legacy (v1/v2 -> v3)."""
     from sqlalchemy import inspect, text
     _Base.metadata.create_all(_engine)
     insp = inspect(_engine)
     tables = set(insp.get_table_names())
 
-    # Migracion legacy: questions/answers sin exam_id
+    # Migracion legacy v1: questions/answers sin exam_id
     if 'questions' in tables:
         cols = {c['name'] for c in insp.get_columns('questions')}
         if 'exam_id' not in cols:
             _migrate_legacy_db()
-            insp = inspect(_engine)  # refrescar tras migracion
+            insp = inspect(_engine)
+            tables = set(insp.get_table_names())
+
+    # v2 -> v3: exams sin subject_id
+    if 'exams' in tables:
+        cols = {c['name'] for c in insp.get_columns('exams')}
+        if 'subject_id' not in cols:
+            with _engine.begin() as conn:
+                conn.execute(text(
+                    'ALTER TABLE exams ADD COLUMN subject_id VARCHAR(64)'))
+                conn.execute(text(
+                    "INSERT INTO subjects (id, name, description, teacher_id,"
+                    " created_at) VALUES (:id, 'General', '', NULL, :now)"
+                    " ON CONFLICT (id) DO NOTHING"),
+                    {'id': DEFAULT_SUBJECT_ID, 'now': time.time()})
+                conn.execute(text(
+                    "UPDATE exams SET subject_id = :sid"
+                    " WHERE subject_id IS NULL"),
+                    {'sid': DEFAULT_SUBJECT_ID})
+                # Auto-matricula: todos los estudiantes existentes entran a 'general'
+                conn.execute(text(
+                    "INSERT INTO subject_students (subject_id, student_id)"
+                    " SELECT :sid, id FROM students"
+                    " ON CONFLICT (subject_id, student_id) DO NOTHING"),
+                    {'sid': DEFAULT_SUBJECT_ID})
+            insp = inspect(_engine)
 
     # students sin created_at (schema intermedio)
     if 'students' in tables:
@@ -327,19 +445,25 @@ def _json_dumps(value):
 
 
 def _migrate_legacy_db():
-    """migrate schema v1 -> v2 preservando datos."""
+    """migrate schema v1 -> v3 preservando datos."""
     from sqlalchemy import text
     s = _Session()
     try:
         s.execute(text('ALTER TABLE questions RENAME TO _questions_old'))
         s.execute(text('ALTER TABLE answers RENAME TO _answers_old'))
-        _Base.metadata.create_all(_engine)  # crea exams/questions/answers nuevas
+        _Base.metadata.create_all(_engine)  # crea tablas nuevas
 
         exam_id = DEFAULT_EXAM_ID
         s.execute(text(
-            "INSERT INTO exams (id, title, description, opens_at, closes_at,"
-            " status, created_at) VALUES (:id, 'Examen general', NULL, NULL,"
-            " NULL, 'open', :now)"), {'id': exam_id, 'now': time.time()})
+            "INSERT INTO subjects (id, name, description, teacher_id,"
+            " created_at) VALUES (:id, 'General', '', NULL, :now)"
+            " ON CONFLICT (id) DO NOTHING"),
+            {'id': DEFAULT_SUBJECT_ID, 'now': time.time()})
+        s.execute(text(
+            "INSERT INTO exams (id, subject_id, title, description, opens_at,"
+            " closes_at, status, created_at) VALUES (:id, :sid, 'Examen general',"
+            " NULL, NULL, NULL, 'open', :now)"),
+            {'id': exam_id, 'sid': DEFAULT_SUBJECT_ID, 'now': time.time()})
 
         old_questions = s.execute(text('SELECT * FROM _questions_old')).fetchall()
         colnames = [d[0] for d in s.execute(text('SELECT * FROM _questions_old LIMIT 1')).description] if old_questions else []
@@ -385,24 +509,61 @@ def _migrate_legacy_db():
 def _seed_if_empty():
     s = _Session()
     try:
-        Exam, Question, Student = (_models['Exam'], _models['Question'], _models['Student'])
-        if s.query(Exam).count() == 0:
-            # Intentar sembrar desde JSON legacy o questions_data
-            seeded = _seed_exams_from_json(s)
-            if not seeded:
-                s.add(Exam(id=DEFAULT_EXAM_ID, title='Examen general',
-                           description='', opens_at=None, closes_at=None,
-                           status='open', created_at=time.time()))
-                s.commit()
+        Exam, Question, Student, Subject = (
+            _models['Exam'], _models['Question'], _models['Student'],
+            _models['Subject'])
+        # Estudiantes primero: subject_students tiene FK a students
         if s.query(Student).count() == 0:
             for sid, r in _normalize_roster(_raw_roster()).items():
                 s.add(Student(id=sid, name=r['name'], token=r['token'],
                               created_at=time.time()))
+            s.flush()
+        if s.query(Subject).count() == 0:
+            _seed_subjects_from_json(s)
+        if s.query(Subject).count() == 0:
+            # Materia por defecto + auto-matricula del roster (igual que la
+            # migracion v2->v3): nadie queda fuera tras un deploy nuevo.
+            s.add(Subject(id=DEFAULT_SUBJECT_ID, name='General',
+                          description='', teacher_id=None, created_at=time.time()))
+            s.flush()
+            SS = _models['SubjectStudent']
+            for sid in _normalize_roster(_raw_roster()).keys():
+                s.add(SS(subject_id=DEFAULT_SUBJECT_ID, student_id=sid))
             s.commit()
+        if s.query(Exam).count() == 0:
+            seeded = _seed_exams_from_json(s)
+            if not seeded:
+                s.add(Exam(id=DEFAULT_EXAM_ID, subject_id=DEFAULT_SUBJECT_ID,
+                           title='Examen general', description='',
+                           opens_at=None, closes_at=None,
+                           status='open', created_at=time.time()))
+                s.commit()
+        # Backfill defensivo: examenes sin subject_id -> 'general'
+        for e in s.query(Exam).filter(Exam.subject_id.is_(None)).all():
+            e.subject_id = DEFAULT_SUBJECT_ID
         if s.query(Question).count() == 0:
             _seed_questions_from_json(s)
+        s.commit()
     finally:
         s.close()
+
+
+def _seed_subjects_from_json(s):
+    """Si existe subjects.json (modo JSON), sembrar subjects+matriculas en DB."""
+    Subject, SS = _models['Subject'], _models['SubjectStudent']
+    subjects = _read_json(SUBJECTS_FILE, {})
+    seeded = False
+    for sid, sub in subjects.items():
+        s.add(Subject(id=sid, name=sub.get('name', sid),
+                      description=sub.get('description', ''),
+                      teacher_id=sub.get('teacher_id'),
+                      created_at=sub.get('created_at') or time.time()))
+        for student_id in (sub.get('students') or []):
+            s.add(SS(subject_id=sid, student_id=str(student_id)))
+        seeded = True
+    if seeded:
+        s.commit()
+    return seeded
 
 
 def _seed_questions_source():
@@ -418,12 +579,13 @@ def _seed_questions_source():
 
 def _seed_exams_from_json(s):
     """Si existe exams.json (modo JSON), sembrar exams+questions en DB."""
+    Exam, Question = _models['Exam'], _models['Question']
     exams = _read_json(EXAMS_FILE, {})
     if not exams:
         return False
-    Exam, Question = _models['Exam'], _models['Question']
     for eid, e in exams.items():
-        s.add(Exam(id=eid, title=e.get('title', eid),
+        s.add(Exam(id=eid, subject_id=e.get('subject_id') or DEFAULT_SUBJECT_ID,
+                   title=e.get('title', eid),
                    description=e.get('description', ''),
                    opens_at=e.get('opens_at'), closes_at=e.get('closes_at'),
                    status=e.get('status', 'draft'),
@@ -469,30 +631,380 @@ def _use_db():
 
 
 # ---------------------------------------------------------------------------
+# API publica — teachers
+# ---------------------------------------------------------------------------
+
+def list_teachers():
+    """{tid: {name, token, created_at}} — incluye tokens (solo staff)."""
+    if _use_db():
+        s = _db()
+        try:
+            return {
+                t.id: {'name': t.name, 'token': t.token, 'created_at': t.created_at}
+                for t in s.query(_models['Teacher']).all()
+            }
+        finally:
+            s.close()
+    return dict(_teachers_json())
+
+
+def get_teacher(tid):
+    tid = str(tid)
+    if _use_db():
+        s = _db()
+        try:
+            t = s.query(_models['Teacher']).filter_by(id=tid).first()
+            return {'id': t.id, 'name': t.name, 'token': t.token} if t else None
+        finally:
+            s.close()
+    t = _teachers_json().get(tid)
+    return {'id': tid, 'name': t['name'], 'token': t['token']} if t else None
+
+
+def find_teacher_by_token(token):
+    if not token:
+        return None
+    if _use_db():
+        s = _db()
+        try:
+            t = s.query(_models['Teacher']).filter_by(token=token).first()
+            return {'id': t.id, 'name': t.name, 'token': t.token} if t else None
+        finally:
+            s.close()
+    for tid, t in _teachers_json().items():
+        if t.get('token') == token:
+            return {'id': tid, 'name': t['name'], 'token': t['token']}
+    return None
+
+
+def create_teacher(name):
+    """Crea un docente con token autogenerado."""
+    name = (name or '').strip()
+    if not name:
+        raise ValueError('El nombre es requerido')
+    token = secrets.token_hex(8)
+    base = _slugify(name) or 'teacher'
+
+    if _use_db():
+        s = _db()
+        try:
+            Teacher = _models['Teacher']
+            existing = {t.id for t in s.query(Teacher).all()}
+            tid = _unique_id(existing, base)
+            s.add(Teacher(id=tid, name=name, token=token, created_at=time.time()))
+            s.commit()
+            return {'id': tid, 'name': name, 'token': token}
+        finally:
+            s.close()
+
+    with _lock:
+        store = _teachers_json()
+        tid = _unique_id(store, base)
+        store[tid] = {'name': name, 'token': token, 'created_at': time.time()}
+        _write_json_atomic(TEACHERS_FILE, store)
+        return {'id': tid, 'name': name, 'token': token}
+
+
+def delete_teacher(tid):
+    """Elimina docente; sus materias quedan sin docente (solo admin)."""
+    tid = str(tid)
+    if _use_db():
+        s = _db()
+        try:
+            Teacher, Subject = _models['Teacher'], _models['Subject']
+            t = s.query(Teacher).filter_by(id=tid).first()
+            if not t:
+                return False
+            for sub in s.query(Subject).filter_by(teacher_id=tid).all():
+                sub.teacher_id = None
+            s.delete(t)
+            s.commit()
+            return True
+        finally:
+            s.close()
+    with _lock:
+        store = _teachers_json()
+        if tid not in store:
+            return False
+        del store[tid]
+        _write_json_atomic(TEACHERS_FILE, store)
+        subjects = _subjects_json()
+        for sub in subjects.values():
+            if sub.get('teacher_id') == tid:
+                sub['teacher_id'] = None
+        _write_json_atomic(SUBJECTS_FILE, subjects)
+        return True
+
+
+# ---------------------------------------------------------------------------
+# API publica — subjects (materias)
+# ---------------------------------------------------------------------------
+
+def _subject_public(sid, sub):
+    return {
+        'id': sid, 'name': sub.get('name', ''),
+        'description': sub.get('description', ''),
+        'teacher_id': sub.get('teacher_id'),
+        'created_at': sub.get('created_at'),
+        'students': list(sub.get('students') or []),
+    }
+
+
+def list_subjects():
+    """{sid: {name, description, teacher_id, created_at, students}}"""
+    if _use_db():
+        s = _db()
+        try:
+            Subject, SubjectStudent = _models['Subject'], _models['SubjectStudent']
+            out = {}
+            for sub in s.query(Subject).all():
+                enrolled = [
+                    r.student_id for r in
+                    s.query(SubjectStudent).filter_by(subject_id=sub.id).all()
+                ]
+                out[sub.id] = {
+                    'name': sub.name, 'description': sub.description or '',
+                    'teacher_id': sub.teacher_id, 'created_at': sub.created_at,
+                    'students': enrolled,
+                }
+            return out
+        finally:
+            s.close()
+    return {sid: _subject_public(sid, sub) for sid, sub in _subjects_json().items()}
+
+
+def get_subject(subject_id):
+    subject_id = str(subject_id)
+    sub = list_subjects().get(subject_id)
+    return _subject_public(subject_id, sub) if sub else None
+
+
+def create_subject(name, description='', teacher_id=None):
+    name = (name or '').strip()
+    if not name:
+        raise ValueError('El nombre es requerido')
+    base = _slugify(name) or 'subject'
+
+    if _use_db():
+        s = _db()
+        try:
+            Subject = _models['Subject']
+            existing = {x.id for x in s.query(Subject).all()}
+            sid = _unique_id(existing, base)
+            s.add(Subject(id=sid, name=name, description=description or '',
+                          teacher_id=teacher_id, created_at=time.time()))
+            s.commit()
+            return {'id': sid, 'name': name, 'description': description or '',
+                    'teacher_id': teacher_id, 'created_at': time.time(),
+                    'students': []}
+        finally:
+            s.close()
+
+    with _lock:
+        store = _subjects_json()
+        sid = _unique_id(store, base)
+        store[sid] = {
+            'name': name, 'description': description or '',
+            'teacher_id': teacher_id, 'created_at': time.time(),
+            'students': [],
+        }
+        _write_json_atomic(SUBJECTS_FILE, store)
+        return {'id': sid, 'name': name, 'description': description or '',
+                'teacher_id': teacher_id, 'created_at': time.time(),
+                'students': []}
+
+
+def update_subject(subject_id, fields):
+    """Actualiza name/description/teacher_id. None si no existe."""
+    subject_id = str(subject_id)
+    allowed = {'name', 'description', 'teacher_id'}
+    fields = {k: v for k, v in (fields or {}).items() if k in allowed}
+    if _use_db():
+        s = _db()
+        try:
+            sub = s.query(_models['Subject']).filter_by(id=subject_id).first()
+            if not sub:
+                return None
+            for k, v in fields.items():
+                setattr(sub, k, v)
+            s.commit()
+            return get_subject(subject_id)
+        finally:
+            s.close()
+    with _lock:
+        store = _subjects_json()
+        if subject_id not in store:
+            return None
+        store[subject_id].update(fields)
+        _write_json_atomic(SUBJECTS_FILE, store)
+        return get_subject(subject_id)
+
+
+def delete_subject(subject_id):
+    """Elimina materia con sus examenes, preguntas, respuestas y matriculas."""
+    subject_id = str(subject_id)
+    if _use_db():
+        s = _db()
+        try:
+            Subject, Exam, Question, Answer, SS = (
+                _models['Subject'], _models['Exam'], _models['Question'],
+                _models['Answer'], _models['SubjectStudent'])
+            sub = s.query(Subject).filter_by(id=subject_id).first()
+            if not sub:
+                return False
+            exam_ids = [e.id for e in s.query(Exam).filter_by(subject_id=subject_id).all()]
+            for eid in exam_ids:
+                qids = [q.id for q in s.query(Question).filter_by(exam_id=eid).all()]
+                s.query(Answer).filter(Answer.exam_id == eid).delete()
+                s.query(Question).filter_by(exam_id=eid).delete()
+            s.query(Exam).filter_by(subject_id=subject_id).delete()
+            s.query(SS).filter_by(subject_id=subject_id).delete()
+            s.delete(sub)
+            s.commit()
+            return True
+        finally:
+            s.close()
+    with _lock:
+        subjects = _subjects_json()
+        if subject_id not in subjects:
+            return False
+        exams = _exams_json()
+        exam_ids = {eid for eid, e in exams.items()
+                    if e.get('subject_id') == subject_id}
+        del subjects[subject_id]
+        _write_json_atomic(SUBJECTS_FILE, subjects)
+        for eid in exam_ids:
+            exams.pop(eid, None)
+        _write_json_atomic(EXAMS_FILE, exams)
+        questions = _questions_json()
+        for qid in [qid for qid, q in questions.items() if q.get('exam_id') in exam_ids]:
+            del questions[qid]
+        _write_json_atomic(QUESTIONS_FILE, questions)
+        answers = _answers_json()
+        for eid in exam_ids:
+            answers.pop(eid, None)
+        _write_json_atomic(ANSWERS_FILE, answers)
+        return True
+
+
+# ---------------------------------------------------------------------------
+# API publica — matricula (subject_students)
+# ---------------------------------------------------------------------------
+
+def enroll_student(subject_id, student_id):
+    """Matricula un estudiante en una materia. False si ya estaba o no existe."""
+    subject_id, student_id = str(subject_id), str(student_id)
+    if get_subject(subject_id) is None or get_student(student_id) is None:
+        raise ValueError('Materia o estudiante inexistente')
+    if _use_db():
+        s = _db()
+        try:
+            SS = _models['SubjectStudent']
+            if s.query(SS).filter_by(subject_id=subject_id,
+                                     student_id=student_id).first():
+                return False
+            s.add(SS(subject_id=subject_id, student_id=student_id))
+            s.commit()
+            return True
+        finally:
+            s.close()
+    with _lock:
+        subjects = _subjects_json()
+        sub = subjects.get(subject_id)
+        if sub is None:
+            raise ValueError('Materia inexistente')
+        if student_id in (sub.get('students') or []):
+            return False
+        sub.setdefault('students', []).append(student_id)
+        _write_json_atomic(SUBJECTS_FILE, subjects)
+        return True
+
+
+def unenroll_student(subject_id, student_id):
+    subject_id, student_id = str(subject_id), str(student_id)
+    if _use_db():
+        s = _db()
+        try:
+            SS = _models['SubjectStudent']
+            row = s.query(SS).filter_by(subject_id=subject_id,
+                                        student_id=student_id).first()
+            if not row:
+                return False
+            s.delete(row)
+            s.commit()
+            return True
+        finally:
+            s.close()
+    with _lock:
+        subjects = _subjects_json()
+        sub = subjects.get(subject_id)
+        if not sub or student_id not in (sub.get('students') or []):
+            return False
+        sub['students'].remove(student_id)
+        _write_json_atomic(SUBJECTS_FILE, subjects)
+        return True
+
+
+def student_subject_ids(student_id):
+    """[subject_id, ...] — materias en las que esta matriculado."""
+    student_id = str(student_id)
+    if _use_db():
+        s = _db()
+        try:
+            SS = _models['SubjectStudent']
+            return [r.subject_id for r in
+                    s.query(SS).filter_by(student_id=student_id).all()]
+        finally:
+            s.close()
+    return [
+        sid for sid, sub in _subjects_json().items()
+        if student_id in (sub.get('students') or [])
+    ]
+
+
+# ---------------------------------------------------------------------------
 # API publica — exams
 # ---------------------------------------------------------------------------
 
-def list_exams():
-    """{exam_id: {title, description, opens_at, closes_at, status, created_at}}"""
+def _exam_public(eid, e):
+    return {
+        'id': eid, 'subject_id': e.get('subject_id'),
+        'title': e.get('title'), 'description': e.get('description', ''),
+        'opens_at': e.get('opens_at'), 'closes_at': e.get('closes_at'),
+        'status': e.get('status'), 'created_at': e.get('created_at'),
+    }
+
+
+def list_exams(subject_id=None):
+    """{exam_id: {...}} ordenados por creacion. subject_id filtra."""
+    subject_id = str(subject_id) if subject_id else None
     if _use_db():
         s = _db()
         try:
             Exam = _models['Exam']
-            return {
-                e.id: {
-                    'title': e.title, 'description': e.description or '',
-                    'opens_at': e.opens_at, 'closes_at': e.closes_at,
-                    'status': e.status, 'created_at': e.created_at,
-                }
-                for e in s.query(Exam).all()
-            }
+            q = s.query(Exam).order_by(Exam.created_at)
+            if subject_id:
+                q = q.filter_by(subject_id=subject_id)
+            return {e.id: _exam_public(e.id, {
+                'subject_id': e.subject_id, 'title': e.title,
+                'description': e.description or '', 'opens_at': e.opens_at,
+                'closes_at': e.closes_at, 'status': e.status,
+                'created_at': e.created_at,
+            }) for e in q.all()}
         finally:
             s.close()
-    return dict(_exams_json())
+    out = {}
+    for eid, e in _exams_json().items():
+        if subject_id and e.get('subject_id') != subject_id:
+            continue
+        out[eid] = _exam_public(eid, e)
+    return dict(sorted(out.items(), key=lambda kv: kv[1].get('created_at') or 0))
 
 
 def get_exam(exam_id):
-    return list_exams().get(str(exam_id))
+    exam_id = str(exam_id)
+    exam = list_exams().get(exam_id)
+    return _exam_public(exam_id, exam) if exam else None
 
 
 def exam_is_active(exam_id, now=None):
@@ -500,21 +1012,26 @@ def exam_is_active(exam_id, now=None):
     return _exam_active(exam, now)
 
 
-def active_exam(now=None):
-    """Examen abierto actualmente (status=open y dentro de ventana)."""
-    for eid, exam in list_exams().items():
+def active_exam(subject_id=None, now=None):
+    """Examen abierto actualmente. subject_id filtra por materia."""
+    subject_id = str(subject_id) if subject_id else None
+    for eid, exam in list_exams(subject_id).items():
         if _exam_active(exam, now):
             return {'id': eid, **exam}
     return None
 
 
-def create_exam(title, description='', opens_at=None, closes_at=None):
+def create_exam(title, subject_id, description='', opens_at=None, closes_at=None):
     title = (title or '').strip()
+    subject_id = str(subject_id or '')
     if not title:
         raise ValueError('El título es requerido')
+    if not subject_id:
+        raise ValueError('subject_id es requerido')
     exam_id = _slugify(title)
     exam = {
-        'title': title, 'description': description or '',
+        'subject_id': subject_id, 'title': title,
+        'description': description or '',
         'opens_at': opens_at, 'closes_at': closes_at,
         'status': 'draft', 'created_at': time.time(),
     }
@@ -522,23 +1039,19 @@ def create_exam(title, description='', opens_at=None, closes_at=None):
         s = _db()
         try:
             Exam = _models['Exam']
-            base, n = exam_id, 1
-            while s.query(Exam).filter_by(id=exam_id).first():
-                n += 1
-                exam_id = f'{base}-{n}'
-            s.add(Exam(id=exam_id, title=title, description=description or '',
-                       opens_at=opens_at, closes_at=closes_at,
-                       status='draft', created_at=time.time()))
+            existing = {e.id for e in s.query(Exam).all()}
+            exam_id = _unique_id(existing, exam_id)
+            s.add(Exam(id=exam_id, subject_id=subject_id, title=title,
+                       description=description or '', opens_at=opens_at,
+                       closes_at=closes_at, status='draft',
+                       created_at=time.time()))
             s.commit()
             return {'id': exam_id, **exam}
         finally:
             s.close()
     with _lock:
         exams = _exams_json()
-        base, n = exam_id, 1
-        while exam_id in exams:
-            n += 1
-            exam_id = f'{base}-{n}'
+        exam_id = _unique_id(exams, exam_id)
         exam['id'] = exam_id
         exams[exam_id] = exam
         _write_json_atomic(EXAMS_FILE, exams)
@@ -555,16 +1068,13 @@ def update_exam(exam_id, fields):
     if _use_db():
         s = _db()
         try:
-            Exam = _models['Exam']
-            e = s.query(Exam).filter_by(id=exam_id).first()
+            e = s.query(_models['Exam']).filter_by(id=exam_id).first()
             if not e:
                 return None
             for k, v in fields.items():
                 setattr(e, k, v)
             s.commit()
-            return {'id': e.id, 'title': e.title, 'description': e.description or '',
-                    'opens_at': e.opens_at, 'closes_at': e.closes_at,
-                    'status': e.status, 'created_at': e.created_at}
+            return get_exam(exam_id)
         finally:
             s.close()
     with _lock:
@@ -573,15 +1083,7 @@ def update_exam(exam_id, fields):
             return None
         exams[exam_id].update(fields)
         _write_json_atomic(EXAMS_FILE, exams)
-        return {'id': exam_id, **exams[exam_id]}
-
-
-def _slugify(title):
-    import re
-    import unicodedata
-    t = unicodedata.normalize('NFKD', title).encode('ascii', 'ignore').decode()
-    t = re.sub(r'[^a-zA-Z0-9]+', '-', t).strip('-').lower()
-    return t or 'exam'
+        return get_exam(exam_id)
 
 
 # ---------------------------------------------------------------------------
@@ -680,9 +1182,7 @@ def create_question(exam_id, section, question, points, qtype='text',
             Question = _models['Question']
             if not qid:
                 existing = {q.id for q in s.query(Question).all()}
-                qid = _next_id(existing)
-                while qid in existing:
-                    qid = _next_id(existing)
+                qid = _unique_id(existing, _next_id(existing))
             max_pos = s.query(Question).filter_by(
                 exam_id=exam_id, section=store_section).count()
             s.add(Question(id=str(qid), exam_id=exam_id, section=store_section,
@@ -696,9 +1196,7 @@ def create_question(exam_id, section, question, points, qtype='text',
     with _lock:
         store = _questions_json()
         if not qid:
-            qid = _next_id(store)
-            while qid in store:
-                qid = _next_id(store)
+            qid = _unique_id(store, _next_id(store))
         max_pos = sum(
             1 for q in store.values()
             if q.get('exam_id') == exam_id and q.get('section') == store_section
@@ -786,7 +1284,7 @@ def find_student_by_token(token):
 
 
 def list_students_full():
-    """{id: {'name', 'token'}} — incluye tokens (solo admin)."""
+    """{id: {'name', 'token'}} — incluye tokens (solo staff)."""
     if _use_db():
         s = _db()
         try:
@@ -847,16 +1345,18 @@ def create_student(name):
 
 
 def delete_student(student_id):
-    """Elimina estudiante y sus respuestas en todos los examenes."""
+    """Elimina estudiante, sus respuestas y sus matriculas."""
     student_id = str(student_id)
     if _use_db():
         s = _db()
         try:
-            Student, Answer = _models['Student'], _models['Answer']
+            Student, Answer, SS = (
+                _models['Student'], _models['Answer'], _models['SubjectStudent'])
             st = s.query(Student).filter_by(id=student_id).first()
             if not st:
                 return False
             s.query(Answer).filter_by(student_id=student_id).delete()
+            s.query(SS).filter_by(student_id=student_id).delete()
             s.delete(st)
             s.commit()
             return True
@@ -877,6 +1377,11 @@ def delete_student(student_id):
         for exam_answers in answers.values():
             exam_answers.pop(student_id, None)
         _write_json_atomic(ANSWERS_FILE, answers)
+        subjects = _subjects_json()
+        for sub in subjects.values():
+            if student_id in (sub.get('students') or []):
+                sub['students'].remove(student_id)
+        _write_json_atomic(SUBJECTS_FILE, subjects)
         return True
 
 

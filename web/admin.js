@@ -1,4 +1,4 @@
-// Panel del profesor - KODEX (multi-examen)
+// Panel del profesor - KODEX (schema v3: materias -> examenes -> preguntas)
 const API_URL = window.API_URL || '';
 const SESSION_KEY = 'kodex_admin';
 
@@ -11,8 +11,12 @@ function escapeHtml(text) {
 class AdminApp {
     constructor() {
         this.token = sessionStorage.getItem(SESSION_KEY) || '';
-        this.exams = {};
+        this.isAdmin = false;          // superadmin (ADMIN_TOKEN) vs docente
+        this.subjects = {};            // {sid: subject}
+        this.currentSubjectId = null;
+        this.exams = {};               // exams del subject actual {eid: exam}
         this.currentExamId = null;
+        this.allStudents = {};         // {sid: name} roster global
         this.init();
     }
 
@@ -20,7 +24,7 @@ class AdminApp {
         this.setupEventListeners();
         if (this.token) {
             this.enterDashboard();
-            this.loadExams();
+            this.bootstrap();
         }
     }
 
@@ -33,14 +37,21 @@ class AdminApp {
             sessionStorage.removeItem(SESSION_KEY);
             location.reload();
         });
+        document.getElementById('subjectSelect').addEventListener('change', (e) => {
+            this.currentSubjectId = e.target.value;
+            this.currentExamId = null;
+            this.refreshAll();
+        });
         document.getElementById('examSelect').addEventListener('change', (e) => {
             this.currentExamId = e.target.value;
             this.refreshAll();
         });
-        document.getElementById('refreshExamsBtn').addEventListener('click', () => this.loadExams());
+        document.getElementById('refreshSubjectsBtn').addEventListener('click', () => this.bootstrap());
+        document.getElementById('addSubjectBtn').addEventListener('click', () => this.addSubject());
         document.getElementById('addExamBtn').addEventListener('click', () => this.addExam());
         document.getElementById('addStudentBtn').addEventListener('click', () => this.addStudent());
         document.getElementById('addQuestionBtn').addEventListener('click', () => this.addQuestion());
+        document.getElementById('addTeacherBtn').addEventListener('click', () => this.addTeacher());
         document.getElementById('closeDetailBtn').addEventListener('click', () => {
             document.getElementById('detailSection').style.display = 'none';
         });
@@ -67,13 +78,13 @@ class AdminApp {
         btn.disabled = true;
         btn.textContent = 'Verificando...';
         try {
-            const response = await fetch(`${API_URL}/admin/exams`, { headers: this.headers(token) });
-            if (response.status === 403) throw new Error('Token de administrador inválido');
+            const response = await fetch(`${API_URL}/admin/subjects`, { headers: this.headers(token) });
+            if (response.status === 403) throw new Error('Token inválido');
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             this.token = token;
             sessionStorage.setItem(SESSION_KEY, token);
             this.enterDashboard();
-            await this.loadExams();
+            await this.bootstrap();
         } catch (error) {
             alert(`Error de acceso: ${error.message}`);
         } finally {
@@ -88,23 +99,305 @@ class AdminApp {
         document.getElementById('dashboard').style.display = 'block';
     }
 
+    async bootstrap() {
+        // Detectar si es superadmin: /admin/teachers solo responde al ADMIN_TOKEN
+        try {
+            await this.api('/admin/teachers');
+            this.isAdmin = true;
+        } catch (e) {
+            this.isAdmin = false;
+        }
+        document.getElementById('adminLabel').textContent =
+            this.isAdmin ? 'Administrador' : 'Docente';
+        document.getElementById('teachersSection').style.display =
+            this.isAdmin ? 'block' : 'none';
+        document.getElementById('newSubjectTeacher').style.display =
+            this.isAdmin ? 'inline-block' : 'none';
+
+        await Promise.all([
+            this.loadSubjects(),
+            this.loadStudents(),
+        ]);
+        if (this.isAdmin) {
+            this.loadTeachers();
+            this.loadTeacherOptions();
+        }
+    }
+
+    // ---------- Materias ----------
+
+    async loadSubjects() {
+        try {
+            const data = await this.api('/admin/subjects');
+            this.subjects = {};
+            data.subjects.forEach(s => { this.subjects[s.id] = s; });
+            this.renderSubjectSelect();
+            if (!this.currentSubjectId || !this.subjects[this.currentSubjectId]) {
+                this.currentSubjectId = Object.keys(this.subjects)[0] || null;
+            }
+            document.getElementById('subjectSelect').value = this.currentSubjectId || '';
+            this.renderSubjectInfo();
+            await this.loadSubjectStudents();
+            await this.loadExams();
+        } catch (error) {
+            alert(`Error cargando materias: ${error.message}`);
+        }
+    }
+
+    renderSubjectSelect() {
+        const sel = document.getElementById('subjectSelect');
+        sel.innerHTML = '';
+        Object.values(this.subjects).forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s.id;
+            opt.textContent = s.name;
+            sel.appendChild(opt);
+        });
+        if (this.currentSubjectId) sel.value = this.currentSubjectId;
+    }
+
+    renderSubjectInfo() {
+        const box = document.getElementById('subjectInfo');
+        box.innerHTML = '';
+        const s = this.subjects[this.currentSubjectId];
+        if (!s) return;
+        const div = document.createElement('div');
+        div.className = 'exam-controls';
+        const teacherName = this.isAdmin && s.teacher_id
+            ? (this.teacherNames ? this.teacherNames[s.teacher_id] : s.teacher_id)
+            : (s.teacher_id ? 'asignada' : 'sin docente');
+        div.innerHTML = `
+            <span><strong>${escapeHtml(s.name)}</strong> — ${escapeHtml(s.description || '')}</span>
+            <span>Docente: ${escapeHtml(teacherName)}</span>
+            <span>Matriculados: ${(s.students || []).length}</span>
+            ${this.isAdmin ? '<button class="btn-copy btn-danger" id="deleteSubjectBtn">eliminar materia</button>' : ''}`;
+        box.appendChild(div);
+        const del = document.getElementById('deleteSubjectBtn');
+        if (del) {
+            del.addEventListener('click', async () => {
+                if (!confirm(`¿Eliminar la materia "${s.name}" con todos sus exámenes y respuestas?`)) return;
+                try {
+                    await this.api(`/admin/subjects/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+                    this.currentSubjectId = null;
+                    await this.loadSubjects();
+                } catch (error) {
+                    alert(`Error: ${error.message}`);
+                }
+            });
+        }
+    }
+
+    async loadSubjectStudents() {
+        const box = document.getElementById('subjectStudents');
+        box.innerHTML = '';
+        const s = this.subjects[this.currentSubjectId];
+        if (!s) return;
+        try {
+            const data = await this.api(`/admin/subjects/${encodeURIComponent(s.id)}/students`);
+            const enrolled = data.students || [];
+            const h = document.createElement('h3');
+            h.textContent = 'Matrícula';
+            box.appendChild(h);
+
+            const list = document.createElement('div');
+            list.className = 'enroll-list';
+            enrolled.forEach(st => {
+                const chip = document.createElement('span');
+                chip.className = 'enroll-chip';
+                chip.innerHTML = `${escapeHtml(st.name)}
+                    <button class="btn-copy btn-danger" data-unenroll="${escapeHtml(st.id)}" title="Quitar">×</button>`;
+                list.appendChild(chip);
+            });
+            box.appendChild(list);
+            list.querySelectorAll('[data-unenroll]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    try {
+                        await this.api(
+                            `/admin/subjects/${encodeURIComponent(s.id)}/students/${encodeURIComponent(btn.dataset.unenroll)}`,
+                            { method: 'DELETE' });
+                        await this.loadSubjectStudents();
+                        await this.loadSubjects();
+                    } catch (error) {
+                        alert(`Error: ${error.message}`);
+                    }
+                });
+            });
+
+            const addRow = document.createElement('div');
+            addRow.className = 'admin-add';
+            const sel = document.createElement('select');
+            sel.id = 'enrollSelect';
+            const enrolledIds = new Set(enrolled.map(x => x.id));
+            Object.entries(this.allStudents).forEach(([sid, name]) => {
+                if (enrolledIds.has(sid)) return;
+                const opt = document.createElement('option');
+                opt.value = sid;
+                opt.textContent = `${name} (#${sid})`;
+                sel.appendChild(opt);
+            });
+            const addBtn = document.createElement('button');
+            addBtn.className = 'btn secondary';
+            addBtn.textContent = 'Matricular';
+            addBtn.addEventListener('click', async () => {
+                if (!sel.value) { alert('No hay estudiantes disponibles'); return; }
+                try {
+                    await this.api(`/admin/subjects/${encodeURIComponent(s.id)}/students`, {
+                        method: 'POST',
+                        body: JSON.stringify({ student_id: sel.value })
+                    });
+                    await this.loadSubjectStudents();
+                    await this.loadSubjects();
+                } catch (error) {
+                    alert(`Error: ${error.message}`);
+                }
+            });
+            addRow.appendChild(sel);
+            addRow.appendChild(addBtn);
+            box.appendChild(addRow);
+        } catch (error) {
+            console.error('Error cargando matrícula:', error);
+        }
+    }
+
+    async addSubject() {
+        const name = document.getElementById('newSubjectName').value.trim();
+        if (!name) { alert('Escribe el nombre de la materia'); return; }
+        const teacherSel = document.getElementById('newSubjectTeacher');
+        const body = {
+            name,
+            description: document.getElementById('newSubjectDesc').value.trim()
+        };
+        if (this.isAdmin && teacherSel.value) body.teacher_id = teacherSel.value;
+        try {
+            const subject = await this.api('/admin/subjects', {
+                method: 'POST',
+                body: JSON.stringify(body)
+            });
+            document.getElementById('newSubjectName').value = '';
+            document.getElementById('newSubjectDesc').value = '';
+            this.currentSubjectId = subject.id;
+            await this.loadSubjects();
+        } catch (error) {
+            alert(`Error: ${error.message}`);
+        }
+    }
+
+    // ---------- Docentes (solo superadmin) ----------
+
+    async loadTeachers() {
+        try {
+            const data = await this.api('/admin/teachers');
+            this.teacherNames = {};
+            const box = document.getElementById('teachersTable');
+            box.innerHTML = '';
+            if (!data.teachers || data.teachers.length === 0) {
+                box.innerHTML = '<p>No hay docentes registrados.</p>';
+                return;
+            }
+            const table = document.createElement('table');
+            table.className = 'grade-table';
+            table.innerHTML = '<thead><tr><th>ID</th><th>Nombre</th><th>Token</th><th></th></tr></thead><tbody></tbody>';
+            const tbody = table.querySelector('tbody');
+            data.teachers.forEach(t => {
+                this.teacherNames[t.id] = t.name;
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td><code>${escapeHtml(t.id)}</code></td>
+                    <td>${escapeHtml(t.name)}</td>
+                    <td><code>${escapeHtml(t.token)}</code>
+                        <button class="btn-copy" data-token="${escapeHtml(t.token)}">copiar</button></td>
+                    <td><button class="btn-copy btn-danger" data-del-t="${escapeHtml(t.id)}" data-name="${escapeHtml(t.name)}">eliminar</button></td>`;
+                tbody.appendChild(row);
+            });
+            box.appendChild(table);
+            box.querySelectorAll('[data-token]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    navigator.clipboard.writeText(btn.dataset.token);
+                    btn.textContent = 'copiado';
+                    setTimeout(() => btn.textContent = 'copiar', 1500);
+                });
+            });
+            box.querySelectorAll('[data-del-t]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    if (!confirm(`¿Eliminar al docente ${btn.dataset.name}? Sus materias quedarán sin docente.`)) return;
+                    try {
+                        await this.api(`/admin/teachers/${encodeURIComponent(btn.dataset.delT)}`, { method: 'DELETE' });
+                        await this.loadTeachers();
+                        await this.loadTeacherOptions();
+                        await this.loadSubjects();
+                    } catch (error) {
+                        alert(`Error: ${error.message}`);
+                    }
+                });
+            });
+        } catch (error) {
+            console.error('Error cargando docentes:', error);
+        }
+    }
+
+    async loadTeacherOptions() {
+        try {
+            const data = await this.api('/admin/teachers');
+            const sel = document.getElementById('newSubjectTeacher');
+            sel.innerHTML = '<option value="">— Sin docente —</option>';
+            (data.teachers || []).forEach(t => {
+                const opt = document.createElement('option');
+                opt.value = t.id;
+                opt.textContent = t.name;
+                sel.appendChild(opt);
+            });
+            this.teacherNames = this.teacherNames || {};
+            (data.teachers || []).forEach(t => { this.teacherNames[t.id] = t.name; });
+            this.renderSubjectInfo();
+        } catch (error) {
+            console.error('Error cargando opciones de docente:', error);
+        }
+    }
+
+    async addTeacher() {
+        const name = document.getElementById('newTeacherName').value.trim();
+        if (!name) { alert('Escribe el nombre del docente'); return; }
+        try {
+            const teacher = await this.api('/admin/teachers', {
+                method: 'POST',
+                body: JSON.stringify({ name })
+            });
+            document.getElementById('newTeacherName').value = '';
+            const box = document.getElementById('newTeacherToken');
+            box.style.display = 'block';
+            box.innerHTML = `
+                <strong>${escapeHtml(teacher.name)}</strong> creado. Token de acceso:<br>
+                <code>${escapeHtml(teacher.token)}</code>
+                <button class="btn-copy" id="copyNewTeacherToken">copiar token</button>`;
+            document.getElementById('copyNewTeacherToken').addEventListener('click', (e) => {
+                navigator.clipboard.writeText(teacher.token);
+                e.target.textContent = 'copiado';
+            });
+            await this.loadTeachers();
+            await this.loadTeacherOptions();
+        } catch (error) {
+            alert(`Error: ${error.message}`);
+        }
+    }
+
     // ---------- Exámenes ----------
 
     async loadExams() {
+        if (!this.currentSubjectId) { this.exams = {}; this.renderExamSelect(); return; }
         try {
             const data = await this.api('/admin/exams');
             this.exams = {};
-            data.exams.forEach(e => { this.exams[e.id] = e; });
+            data.exams
+                .filter(e => e.subject_id === this.currentSubjectId)
+                .forEach(e => { this.exams[e.id] = e; });
             this.renderExamSelect();
-            this.renderExamControls();
             if (!this.currentExamId || !this.exams[this.currentExamId]) {
-                const active = data.exams.find(e => e.active) || data.exams[data.exams.length - 1];
+                const active = Object.values(this.exams).find(e => e.active)
+                    || Object.values(this.exams).pop();
                 this.currentExamId = active ? active.id : null;
             }
-            if (this.currentExamId) {
-                document.getElementById('examSelect').value = this.currentExamId;
-                this.refreshAll();
-            }
+            document.getElementById('examSelect').value = this.currentExamId || '';
+            this.refreshAll();
         } catch (error) {
             alert(`Error cargando exámenes: ${error.message}`);
         }
@@ -113,6 +406,12 @@ class AdminApp {
     renderExamSelect() {
         const sel = document.getElementById('examSelect');
         sel.innerHTML = '';
+        if (Object.keys(this.exams).length === 0) {
+            const opt = document.createElement('option');
+            opt.textContent = '— Sin exámenes —';
+            sel.appendChild(opt);
+            return;
+        }
         Object.values(this.exams).forEach(e => {
             const opt = document.createElement('option');
             opt.value = e.id;
@@ -154,6 +453,7 @@ class AdminApp {
     async addExam() {
         const title = document.getElementById('newExamTitle').value.trim();
         if (!title) { alert('Escribe el título del examen'); return; }
+        if (!this.currentSubjectId) { alert('Selecciona una materia primero'); return; }
         const toEpoch = (id) => {
             const v = document.getElementById(id).value;
             return v ? new Date(v).getTime() / 1000 : null;
@@ -162,6 +462,7 @@ class AdminApp {
             const exam = await this.api('/admin/exams', {
                 method: 'POST',
                 body: JSON.stringify({
+                    subject_id: this.currentSubjectId,
                     title,
                     opens_at: toEpoch('newExamOpens'),
                     closes_at: toEpoch('newExamCloses')
@@ -176,10 +477,14 @@ class AdminApp {
     }
 
     refreshAll() {
-        if (!this.currentExamId) return;
         this.renderExamControls();
-        this.loadQuestions();
-        this.loadOverview();
+        if (this.currentExamId) {
+            this.loadQuestions();
+            this.loadOverview();
+        } else {
+            document.getElementById('questionsTable').innerHTML = '';
+            document.getElementById('studentsTable').innerHTML = '';
+        }
     }
 
     // ---------- Preguntas ----------
@@ -262,6 +567,17 @@ class AdminApp {
 
     // ---------- Estudiantes ----------
 
+    async loadStudents() {
+        try {
+            const data = await fetch(`${API_URL}/students`, { headers: this.headers() });
+            if (data.ok) {
+                this.allStudents = await data.json();
+            }
+        } catch (error) {
+            console.error('Error cargando estudiantes:', error);
+        }
+    }
+
     async loadOverview() {
         if (!this.currentExamId) return;
         try {
@@ -277,7 +593,7 @@ class AdminApp {
         const container = document.getElementById('studentsTable');
         container.innerHTML = '';
         if (students.length === 0) {
-            container.innerHTML = '<p>No hay estudiantes registrados.</p>';
+            container.innerHTML = '<p>No hay estudiantes matriculados en esta materia.</p>';
             return;
         }
         const table = document.createElement('table');
@@ -330,6 +646,7 @@ class AdminApp {
                 body: JSON.stringify({ name })
             });
             input.value = '';
+            this.allStudents[student.id] = student.name;
             const box = document.getElementById('newTokenBox');
             box.style.display = 'block';
             box.innerHTML = `
@@ -341,6 +658,7 @@ class AdminApp {
                 e.target.textContent = 'copiado';
             });
             await this.loadOverview();
+            await this.loadSubjectStudents();
         } catch (error) {
             alert(`Error: ${error.message}`);
         }
@@ -350,7 +668,9 @@ class AdminApp {
         if (!confirm(`¿Eliminar a ${name} y todas sus respuestas?`)) return;
         try {
             await this.api(`/admin/students/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            delete this.allStudents[id];
             await this.loadOverview();
+            await this.loadSubjectStudents();
         } catch (error) {
             alert(`Error: ${error.message}`);
         }

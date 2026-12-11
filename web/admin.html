@@ -11,7 +11,7 @@
         <header>
             <h1>KODEX — Panel del Profesor</h1>
             <div class="student-info" id="loginBox">
-                <input type="password" id="adminToken" placeholder="Token de administrador" autocomplete="off">
+                <input type="password" id="adminToken" placeholder="Token de administrador o docente" autocomplete="off">
                 <button id="loginBtn" class="btn primary">Ingresar</button>
             </div>
             <div class="student-info" id="adminBar" style="display: none;">
@@ -23,10 +23,35 @@
 
         <main id="dashboard" style="display: none;">
             <section class="section">
+                <h2>Materias</h2>
+                <div class="admin-add">
+                    <select id="subjectSelect"></select>
+                    <button id="refreshSubjectsBtn" class="btn secondary">Actualizar</button>
+                </div>
+                <div class="admin-add">
+                    <input type="text" id="newSubjectName" placeholder="Nombre de la materia">
+                    <input type="text" id="newSubjectDesc" placeholder="Descripción (opcional)">
+                    <select id="newSubjectTeacher" style="display:none;"></select>
+                    <button id="addSubjectBtn" class="btn primary">Crear materia</button>
+                </div>
+                <div id="subjectInfo"></div>
+                <div id="subjectStudents" style="margin-top:12px;"></div>
+            </section>
+
+            <section class="section" id="teachersSection" style="display:none;">
+                <h2>Docentes</h2>
+                <div id="teachersTable"></div>
+                <div class="admin-add" style="margin-top:10px;">
+                    <input type="text" id="newTeacherName" placeholder="Nombre del docente">
+                    <button id="addTeacherBtn" class="btn primary">Agregar docente</button>
+                </div>
+                <div id="newTeacherToken" class="token-box" style="display:none;"></div>
+            </section>
+
+            <section class="section">
                 <h2>Exámenes</h2>
                 <div class="admin-add">
                     <select id="examSelect"></select>
-                    <button id="refreshExamsBtn" class="btn secondary">Actualizar</button>
                 </div>
                 <div class="admin-add">
                     <input type="text" id="newExamTitle" placeholder="Título del nuevo examen">

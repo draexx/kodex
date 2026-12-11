@@ -17,12 +17,20 @@
             </div>
             <div class="student-info" id="studentBar" style="display: none;">
                 <span id="studentName"></span>
+                <button id="backBtn" class="btn secondary" style="display:none;">Mis materias</button>
                 <button id="logoutBtn" class="btn secondary">Salir</button>
             </div>
         </header>
 
-        <main id="questionsContainer">
-            <!-- Las preguntas se cargarán dinámicamente aquí -->
+        <main>
+            <div id="subjectsContainer">
+                <!-- Las materias del estudiante se cargan aquí -->
+            </div>
+            <div id="examView" style="display: none;">
+                <div id="questionsContainer">
+                    <!-- Las preguntas se cargarán dinámicamente aquí -->
+                </div>
+            </div>
         </main>
 
         <div class="actions" id="actionsBar" style="display: none;">

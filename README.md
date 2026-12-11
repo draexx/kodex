@@ -6,13 +6,17 @@ PostgreSQL (producción en Neon).
 
 ## Características
 
-- Multi-examen: exámenes con estado (borrador/abierto/cerrado) y ventana de tiempo
+- Jerarquía completa: **materias → exámenes → preguntas**
+- Multi-docente: cada materia tiene su docente; el `ADMIN_TOKEN` es superadmin
+- Matrícula por materia: el alumno solo rinde exámenes de sus materias
+- Exámenes con estado (borrador/abierto/cerrado) y ventana de tiempo
 - Un intento por examen: reenviar sobrescribe la respuesta anterior
 - Autenticación por token por estudiante (`/auth`)
 - Envío de respuestas en lote con validación estricta
 - Calificación automática de preguntas de texto por palabras clave
-- Calificación manual del profesor (preguntas de código)
-- Panel del profesor en `/admin`: gestión de exámenes, preguntas y alumnos
+- Calificación manual del docente (preguntas de código)
+- Panel del profesor en `/admin`: materias, docentes, matrícula, exámenes,
+  preguntas y calificaciones (el docente solo ve sus materias)
 - Las claves de respuesta nunca se exponen a los estudiantes
 - Panel Swagger en `/docs`
 - Persistencia en PostgreSQL (Neon) o JSON local
@@ -61,40 +65,57 @@ python app.py
 | Endpoint | Auth | Descripción |
 |---|---|---|
 | `POST /auth` | token en body | Intercambia token por `{student_id, name}` |
-| `GET /students` | admin o alumno | Lista de estudiantes |
-| `GET /exams` | alumno o admin | Lista de exámenes con estado/ventana |
-| `GET /exam/active` | alumno o admin | Examen activo actual |
-| `GET /questions` | alumno o admin | Preguntas del examen activo (`?exam=` para admin) |
-| `POST /submit` | `X-Auth-Token` | `{answers: {qid: texto}}` en lote |
-| `GET /grade/<id>` | dueño o `X-Admin-Token` | Calificación con `total_score`, `percentage` |
+| `GET /subjects` | alumno o staff | Materias con sus exámenes (alumno: solo matriculadas) |
+| `GET /exams` | alumno o staff | Exámenes (`?subject=` filtra) |
+| `GET /exam/active` | alumno o staff | Examen activo (`?subject=` filtra) |
+| `GET /questions` | alumno o staff | Preguntas del examen (`?exam=` o resolución automática) |
+| `POST /submit` | `X-Auth-Token` | `{exam, answers: {qid: texto}}` en lote |
+| `GET /grade/<id>` | dueño o staff del alcance | Calificación con `total_score`, `percentage` |
+| `GET /students` | auth | Lista de estudiantes |
 | `GET /admin` | — | Panel del profesor (web) |
-| `GET /admin/exams` | `X-Admin-Token` | Listar exámenes |
-| `POST /admin/exams` | `X-Admin-Token` | Crear examen `{title, opens_at?, closes_at?}` |
-| `POST /admin/exams/<id>` | `X-Admin-Token` | Actualizar `{status, opens_at, closes_at, ...}` |
-| `GET/POST /admin/exams/<id>/questions` | `X-Admin-Token` | Listar/crear preguntas del examen |
-| `DELETE /admin/questions/<id>` | `X-Admin-Token` | Eliminar pregunta |
-| `GET /admin/overview` | `X-Admin-Token` | Resumen de estudiantes (`?exam=`) |
-| `POST /admin/students` | `X-Admin-Token` | Crear estudiante `{name}` → devuelve token |
-| `DELETE /admin/students/<id>` | `X-Admin-Token` | Eliminar estudiante y sus respuestas |
-| `GET /admin/students/<id>` | `X-Admin-Token` | Detalle: respuestas, notas (`?exam=`) |
-| `POST /admin/grade` | `X-Admin-Token` | Calificación manual `{exam?, student_id, question_id, score}` |
+| `GET/POST /admin/subjects` | staff | Listar/crear materias |
+| `POST/DELETE /admin/subjects/<id>` | staff / admin | Actualizar / eliminar materia |
+| `GET/POST /admin/subjects/<id>/students` | staff | Matrícula de la materia |
+| `DELETE /admin/subjects/<id>/students/<sid>` | staff | Desmatricular |
+| `GET/POST/DELETE /admin/teachers` | `ADMIN_TOKEN` | Gestionar docentes (superadmin) |
+| `GET/POST /admin/exams` | staff | Exámenes (crear requiere `subject_id`) |
+| `POST /admin/exams/<id>` | staff | Actualizar `{status, opens_at, closes_at, ...}` |
+| `GET/POST /admin/exams/<id>/questions` | staff | Preguntas del examen |
+| `DELETE /admin/questions/<id>` | staff | Eliminar pregunta |
+| `GET /admin/overview` | staff | Resumen de matriculados (`?exam=`) |
+| `POST /admin/students` | staff | Crear estudiante `{name}` → devuelve token |
+| `DELETE /admin/students/<id>` | staff | Eliminar estudiante y sus respuestas |
+| `GET /admin/students/<id>` | staff | Detalle: respuestas, notas (`?exam=`) |
+| `POST /admin/grade` | staff | Calificación manual `{exam?, student_id, question_id, score}` |
+
+**Staff auth**: el header `X-Admin-Token` acepta el `ADMIN_TOKEN` de entorno
+(superadmin: ve todo, gestiona docentes) o el token de un docente registrado
+(solo ve y gestiona sus propias materias).
 
 Headers: `X-Auth-Token` (token del estudiante), `X-Admin-Token` (profesor).
 
 ### Panel del profesor (`/admin`)
 
-- Login con `ADMIN_TOKEN`
-- Selector de examen: crear, abrir/cerrar/borrador, ventana de tiempo
-- Gestión de preguntas por examen (crear/eliminar, keywords de texto)
-- Crear estudiantes: se genera el token automáticamente (ya no hace falta
-  editar `students.json` ni redesplegar)
+- Login con `ADMIN_TOKEN` o token de docente
+- Selector de materia → exámenes → preguntas
+- Crear materias (el docente queda asignado automáticamente a las suyas)
+- Matrícula: inscribir/quitar estudiantes por materia
+- Gestión de docentes y sus tokens (solo superadmin)
+- Crear, abrir/cerrar/borrador exámenes con ventana de tiempo
+- Agregar/eliminar preguntas por examen
+- Crear estudiantes: se genera el token automáticamente
 - Tabla con calificación, pendientes y token copiable de cada alumno
 - Detalle por estudiante con calificación manual de preguntas de código
+- Un docente solo ve sus materias; el admin ve todo
 
-### Esquema de base de datos (v2)
+### Esquema de base de datos (v3)
 
 ```
-exams(id, title, description, opens_at, closes_at, status, created_at)
+teachers(id, name, token, created_at)
+subjects(id, name, description, teacher_id→teachers, created_at)
+subject_students(subject_id→subjects, student_id→students)  PK compuesta
+exams(id, subject_id→subjects, title, description, opens_at,
+      closes_at, status, created_at)
 questions(id, exam_id→exams, section, position, question, points, type,
           answer_key JSON, test_cases JSON)
 students(id, name, token, created_at)
@@ -102,8 +123,9 @@ answers(exam_id, student_id, question_id) PK compuesta,
         answer, submitted_at, graded, score, graded_by, graded_at
 ```
 
-La migración del schema v1 (questions/answers planos) es automática al
-arrancar: crea el examen `general` y reasigna los datos existentes.
+Las migraciones de schemas anteriores son automáticas al arrancar:
+v1/v2 → se crea la materia `general`, los exámenes se le asignan y
+**todos los estudiantes quedan auto-matriculados** (nadie pierde acceso).
 
 ## Pruebas
 

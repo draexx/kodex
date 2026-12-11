@@ -7,17 +7,29 @@ const _isLocalDev = location.protocol === 'file:' ||
 const API_URL = window.API_URL || (_isLocalDev ? 'http://127.0.0.1:5000' : '');
 const SESSION_KEY = 'kodex_session';
 
+const SECTION_TITLES = {
+    theoretical: 'Preguntas Teóricas',
+    problem_solving: 'Resolución de Problemas',
+    programming: 'Programación',
+    general: 'Preguntas'
+};
+
 function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = text == null ? '' : String(text);
     return div.innerHTML;
 }
 
+function fmtDate(ts) {
+    return ts ? new Date(ts * 1000).toLocaleString() : '';
+}
+
 class ExamApp {
     constructor() {
         this.questions = {};
         this.currentStudent = null;
-        this.exam = null;
+        this.subjects = [];
+        this.currentExam = null;
         this.init();
     }
 
@@ -28,30 +40,10 @@ class ExamApp {
             try {
                 this.currentStudent = JSON.parse(saved);
                 this.enterExamMode();
-                this.loadActiveExam()
-                    .then(() => this.loadQuestions())
-                    .then(() => this.renderQuestions());
+                this.loadSubjects();
             } catch (e) {
                 sessionStorage.removeItem(SESSION_KEY);
             }
-        }
-    }
-
-    async loadActiveExam() {
-        try {
-            const response = await fetch(`${API_URL}/exam/active`, { headers: this.authHeaders() });
-            if (!response.ok) {
-                const banner = document.getElementById('examBanner');
-                banner.style.display = 'block';
-                banner.textContent = 'No hay examen activo en este momento.';
-                return;
-            }
-            this.exam = await response.json();
-            const banner = document.getElementById('examBanner');
-            banner.style.display = 'block';
-            banner.textContent = `Examen: ${this.exam.title}`;
-        } catch (error) {
-            console.error('Error cargando examen activo:', error);
         }
     }
 
@@ -61,6 +53,7 @@ class ExamApp {
             if (e.key === 'Enter') this.login();
         });
         document.getElementById('logoutBtn').addEventListener('click', () => this.logout());
+        document.getElementById('backBtn').addEventListener('click', () => this.showSubjects());
         document.getElementById('submitBtn').addEventListener('click', () => this.submitAnswers());
         document.getElementById('gradeBtn').addEventListener('click', () => this.getGrade());
     }
@@ -91,9 +84,7 @@ class ExamApp {
             this.currentStudent = { student_id: data.student_id, name: data.name, token: token };
             sessionStorage.setItem(SESSION_KEY, JSON.stringify(this.currentStudent));
             this.enterExamMode();
-            await this.loadActiveExam();
-            await this.loadQuestions();
-            this.renderQuestions();
+            await this.loadSubjects();
         } catch (error) {
             alert(`Error de acceso: ${error.message}`);
         } finally {
@@ -104,9 +95,8 @@ class ExamApp {
 
     enterExamMode() {
         document.getElementById('loginBox').style.display = 'none';
-        document.getElementById('studentBar').style.display = 'block';
+        document.getElementById('studentBar').style.display = 'flex';
         document.getElementById('studentName').textContent = this.currentStudent.name;
-        document.getElementById('actionsBar').style.display = 'block';
     }
 
     logout() {
@@ -114,60 +104,157 @@ class ExamApp {
         location.reload();
     }
 
-    async loadQuestions() {
+    // ---------- Materias y exámenes ----------
+
+    async loadSubjects() {
+        const container = document.getElementById('subjectsContainer');
+        container.innerHTML = '<p>Cargando materias...</p>';
         try {
-            const response = await fetch(`${API_URL}/questions`, { headers: this.authHeaders() });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const response = await fetch(`${API_URL}/subjects`, { headers: this.authHeaders() });
             const data = await response.json();
+            if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+            this.subjects = data.subjects || [];
+            this.renderSubjects();
+        } catch (error) {
+            container.innerHTML = `<p>Error al cargar materias: ${escapeHtml(error.message)}</p>`;
+        }
+    }
+
+    renderSubjects() {
+        const container = document.getElementById('subjectsContainer');
+        container.innerHTML = '';
+        document.getElementById('examView').style.display = 'none';
+        document.getElementById('actionsBar').style.display = 'none';
+        document.getElementById('gradeContainer').style.display = 'none';
+
+        if (this.subjects.length === 0) {
+            container.innerHTML = '<p class="empty-msg">No estás matriculado en ninguna materia.</p>';
+            return;
+        }
+
+        this.subjects.forEach(subject => {
+            const card = document.createElement('div');
+            card.className = 'section subject-card';
+            const h = document.createElement('h2');
+            h.textContent = subject.name;
+            card.appendChild(h);
+            if (subject.description) {
+                const d = document.createElement('p');
+                d.className = 'subject-desc';
+                d.textContent = subject.description;
+                card.appendChild(d);
+            }
+            if (!subject.exams || subject.exams.length === 0) {
+                const p = document.createElement('p');
+                p.className = 'empty-msg';
+                p.textContent = 'Sin exámenes todavía.';
+                card.appendChild(p);
+            }
+            (subject.exams || []).forEach(exam => {
+                const row = document.createElement('div');
+                row.className = 'exam-row';
+                const info = document.createElement('div');
+                info.className = 'exam-info';
+                info.innerHTML = `<strong>${escapeHtml(exam.title)}</strong>
+                    <span class="exam-meta">${escapeHtml(exam.status)}${exam.active ? ' · disponible ahora' : ''}</span>`;
+                row.appendChild(info);
+                if (exam.active) {
+                    const btn = document.createElement('button');
+                    btn.className = 'btn primary';
+                    btn.textContent = 'Rendir examen';
+                    btn.addEventListener('click', () => this.openExam(exam, subject));
+                    row.appendChild(btn);
+                }
+                card.appendChild(row);
+            });
+            container.appendChild(card);
+        });
+    }
+
+    async openExam(exam, subject) {
+        this.currentExam = { ...exam, subject_name: subject.name };
+        document.getElementById('examBanner').style.display = 'block';
+        document.getElementById('examBanner').textContent =
+            `${subject.name} — ${exam.title}`;
+        document.getElementById('subjectsContainer').style.display = 'none';
+        document.getElementById('examView').style.display = 'block';
+        document.getElementById('actionsBar').style.display = 'flex';
+        await this.loadQuestions();
+        this.renderQuestions();
+    }
+
+    showSubjects() {
+        this.currentExam = null;
+        this.questions = {};
+        document.getElementById('examBanner').style.display = 'none';
+        document.getElementById('examView').style.display = 'none';
+        document.getElementById('actionsBar').style.display = 'none';
+        document.getElementById('gradeContainer').style.display = 'none';
+        document.getElementById('subjectsContainer').style.display = 'block';
+        document.getElementById('backBtn').style.display = 'none';
+        this.renderSubjects();
+    }
+
+    // ---------- Preguntas ----------
+
+    async loadQuestions() {
+        const container = document.getElementById('questionsContainer');
+        container.innerHTML = '<p>Cargando preguntas...</p>';
+        document.getElementById('backBtn').style.display = 'inline-block';
+        try {
+            const response = await fetch(
+                `${API_URL}/questions?exam=${encodeURIComponent(this.currentExam.id)}`,
+                { headers: this.authHeaders() }
+            );
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
             this.questions = data.questions || {};
         } catch (error) {
-            console.error('Error al cargar las preguntas:', error);
-            alert('No se pudieron cargar las preguntas.');
+            container.innerHTML = `<p>Error al cargar las preguntas: ${escapeHtml(error.message)}</p>`;
+            this.questions = {};
         }
     }
 
     renderQuestions() {
         const container = document.getElementById('questionsContainer');
         container.innerHTML = '';
-        this.renderQuestionSection('theoretical', 'Preguntas Teóricas');
-        this.renderQuestionSection('problem_solving', 'Resolución de Problemas');
-        this.renderQuestionSection('programming', 'Programación');
-    }
+        const sections = Object.keys(this.questions);
+        if (sections.length === 0) {
+            container.innerHTML = '<p class="empty-msg">Este examen no tiene preguntas todavía.</p>';
+            return;
+        }
+        sections.forEach(section => {
+            const questions = this.questions[section];
+            if (!questions || questions.length === 0) return;
+            const sectionDiv = document.createElement('div');
+            sectionDiv.className = 'section';
+            const heading = document.createElement('h2');
+            heading.textContent = SECTION_TITLES[section] || section;
+            sectionDiv.appendChild(heading);
 
-    renderQuestionSection(section, title) {
-        const container = document.getElementById('questionsContainer');
-        const questions = this.questions[section];
-        if (!questions || questions.length === 0) return;
+            questions.forEach(question => {
+                const card = document.createElement('div');
+                card.className = 'question-card';
 
-        const sectionDiv = document.createElement('div');
-        sectionDiv.className = 'section';
-        const heading = document.createElement('h2');
-        heading.textContent = title;
-        sectionDiv.appendChild(heading);
+                const text = document.createElement('div');
+                text.className = 'question-text';
+                text.textContent = question.question;
 
-        questions.forEach(question => {
-            const card = document.createElement('div');
-            card.className = 'question-card';
+                const points = document.createElement('div');
+                points.className = 'points';
+                points.textContent = `Puntos: ${question.points}`;
 
-            const text = document.createElement('div');
-            text.className = 'question-text';
-            text.textContent = question.question;
+                const textarea = document.createElement('textarea');
+                textarea.id = `answer-${question.id}`;
+                textarea.placeholder = 'Escribe tu respuesta aquí...';
 
-            const points = document.createElement('div');
-            points.className = 'points';
-            points.textContent = `Puntos: ${question.points}`;
-
-            const textarea = document.createElement('textarea');
-            textarea.id = `answer-${question.id}`;
-            textarea.placeholder = 'Escribe tu respuesta aquí...';
-
-            card.appendChild(text);
-            card.appendChild(points);
-            card.appendChild(textarea);
-            sectionDiv.appendChild(card);
+                card.appendChild(text);
+                card.appendChild(points);
+                card.appendChild(textarea);
+                sectionDiv.appendChild(card);
+            });
+            container.appendChild(sectionDiv);
         });
-
-        container.appendChild(sectionDiv);
     }
 
     async submitAnswers() {
@@ -185,7 +272,7 @@ class ExamApp {
             const response = await fetch(`${API_URL}/submit`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
-                body: JSON.stringify({ answers: answers })
+                body: JSON.stringify({ exam: this.currentExam.id, answers: answers })
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
@@ -225,7 +312,7 @@ class ExamApp {
     async getGrade() {
         try {
             const response = await fetch(
-                `${API_URL}/grade/${encodeURIComponent(this.currentStudent.student_id)}`,
+                `${API_URL}/grade/${encodeURIComponent(this.currentStudent.student_id)}?exam=${encodeURIComponent(this.currentExam.id)}`,
                 { headers: this.authHeaders() }
             );
             const data = await response.json();
