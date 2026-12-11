@@ -33,7 +33,8 @@ def create_app():
     from .api import bp
     app.register_blueprint(bp)
 
-    STATIC_FILES = {'app.js', 'styles.css', 'admin.js'}
+    STATIC_FILES = {'app.js', 'styles.css', 'admin.js',
+                    'kodex-icon.svg', 'pc-monogram.svg'}
 
     @app.route('/')
     def index():

@@ -1,8 +1,25 @@
+/* KODEX — tema "De Bits a Bots" (alineado con pedrocarranza.com / QRE)
+   Paleta: navy profundo + acentos azul/neon + mono terminal */
+
 :root {
-    --primary-color: #2c3e50;
-    --secondary-color: #3498db;
-    --background-color: #f5f6fa;
-    --text-color: #2c3e50;
+    --bg-deep: #0b1a21;
+    --bg-panel: #10232b;
+    --bg-card: #16303c;
+    --bg-input: #0d1f28;
+    --border: #233740;
+    --border-bright: #2e5468;
+    --primary: #38bdf8;
+    --primary-dim: #0e7490;
+    --accent: #e67e22;
+    --text: #dbe7ee;
+    --text-dim: #8aa0ad;
+    --text-mute: #5d7482;
+    --ok: #2ecc71;
+    --danger: #e74c3c;
+    --warn: #f39c12;
+    --font-display: 'Orbitron', 'Arial Black', sans-serif;
+    --font-body: 'Inter', 'Segoe UI', Arial, sans-serif;
+    --font-mono: 'Fira Code', 'Courier New', monospace;
 }
 
 * {
@@ -12,10 +29,14 @@
 }
 
 body {
-    font-family: 'Arial', sans-serif;
-    background-color: var(--background-color);
-    color: var(--text-color);
+    font-family: var(--font-body);
+    background-color: var(--bg-deep);
+    background-image:
+        radial-gradient(ellipse at 20% 0%, rgba(56, 189, 248, 0.06) 0%, transparent 50%),
+        radial-gradient(ellipse at 80% 100%, rgba(14, 116, 144, 0.05) 0%, transparent 50%);
+    color: var(--text);
     line-height: 1.6;
+    min-height: 100vh;
 }
 
 .container {
@@ -29,151 +50,271 @@ header {
     margin-bottom: 30px;
 }
 
+header h1 {
+    font-family: var(--font-display);
+    font-size: 1.9rem;
+    letter-spacing: 6px;
+    color: #fff;
+    text-shadow: 0 0 24px rgba(56, 189, 248, 0.35);
+}
+
+header h1::after {
+    content: '';
+    display: block;
+    width: 120px;
+    height: 2px;
+    margin: 10px auto 0;
+    background: linear-gradient(90deg, transparent, var(--primary), transparent);
+}
+
 .student-info {
     margin: 20px 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
 }
 
-input[type="text"] {
-    padding: 10px;
-    width: 200px;
-    border: 1px solid #ddd;
-    border-radius: 4px;
+input[type="text"],
+input[type="password"],
+input[type="number"],
+select,
+textarea {
+    font-family: var(--font-body);
+    background-color: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 10px 12px;
 }
 
-.question-card {
-    background: white;
-    padding: 20px;
-    margin-bottom: 20px;
-    border-radius: 8px;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="number"]:focus,
+select:focus,
+textarea:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.15);
 }
 
-.question-text {
-    font-weight: bold;
-    margin-bottom: 10px;
+input::placeholder,
+textarea::placeholder {
+    color: var(--text-mute);
 }
 
 textarea {
     width: 100%;
     min-height: 100px;
     padding: 10px;
-    border: 1px solid #ddd;
-    border-radius: 4px;
-    margin-top: 10px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    resize: vertical;
 }
 
+select option {
+    background: var(--bg-panel);
+    color: var(--text);
+}
+
+/* Botones */
 .btn {
-    padding: 10px 20px;
+    font-family: var(--font-display);
+    font-size: 0.72rem;
+    letter-spacing: 1.5px;
+    padding: 11px 22px;
     border: none;
-    border-radius: 4px;
+    border-radius: 6px;
     cursor: pointer;
-    font-size: 16px;
-    margin: 0 10px;
+    text-transform: uppercase;
+    transition: all 0.15s ease;
 }
 
-.primary {
-    background-color: var(--secondary-color);
-    color: white;
+.btn.primary {
+    background: linear-gradient(135deg, var(--primary-dim), #0369a1);
+    color: #fff;
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.25);
 }
 
-.secondary {
-    background-color: var(--primary-color);
-    color: white;
+.btn.primary:hover {
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.45);
+    transform: translateY(-1px);
 }
 
+.btn.primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.btn.secondary {
+    background: transparent;
+    color: var(--primary);
+    border: 1px solid var(--border-bright);
+}
+
+.btn.secondary:hover {
+    background: rgba(56, 189, 248, 0.08);
+    border-color: var(--primary);
+}
+
+/* Preguntas */
+.question-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--primary-dim);
+    padding: 20px;
+    margin-bottom: 20px;
+    border-radius: 8px;
+}
+
+.question-text {
+    font-weight: 600;
+    margin-bottom: 10px;
+    color: #fff;
+}
+
+.points {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--accent);
+    background: rgba(230, 126, 34, 0.1);
+    border: 1px solid rgba(230, 126, 34, 0.3);
+    padding: 2px 10px;
+    border-radius: 10px;
+    margin-bottom: 10px;
+}
+
+/* Secciones */
+.section {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 24px;
+    margin-bottom: 24px;
+}
+
+.section h2 {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    letter-spacing: 2px;
+    color: var(--primary);
+    margin-bottom: 16px;
+    text-transform: uppercase;
+}
+
+.section h3 {
+    color: var(--text-dim);
+    font-size: 0.95rem;
+    margin: 18px 0 10px;
+}
+
+/* Banner de examen */
+.exam-banner {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--primary);
+    background: rgba(56, 189, 248, 0.07);
+    border: 1px solid var(--border-bright);
+    border-radius: 6px;
+    padding: 10px 16px;
+    margin: 12px auto;
+    max-width: 640px;
+}
+
+/* Acciones */
 .actions {
-    text-align: center;
-    margin-top: 30px;
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    margin: 30px 0;
+    flex-wrap: wrap;
 }
 
-
-/* Estilos para elementos deshabilitados */
-textarea:disabled,
-select:disabled {
-    background-color: #f5f5f5;
-    cursor: not-allowed;
-    opacity: 0.7;
-}
-
-.btn:disabled {
-    background-color: #cccccc;
-    cursor: not-allowed;
-    opacity: 0.7;
-}
-
-/* Ocultar el botón de calificación inicialmente */
-#gradeBtn {
-    display: none;
+/* Calificaciones */
+.grade-summary {
+    font-family: var(--font-display);
+    font-size: 1.1rem;
+    color: var(--ok);
+    margin-bottom: 16px;
+    letter-spacing: 1px;
 }
 
 .grade-table {
     width: 100%;
     border-collapse: collapse;
-    margin-top: 20px;
-}
-
-.grade-table th, .grade-table td {
-    border: 1px solid #ddd;
-    padding: 8px;
-    text-align: left;
+    font-size: 14px;
 }
 
 .grade-table th {
-    background-color: #f2f2f2;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-bright);
 }
 
-.exam-banner {
-    background: #eaf6ff;
-    border: 1px solid #b3d9f2;
-    border-radius: 6px;
-    padding: 10px 16px;
-    margin: 10px auto;
-    max-width: 600px;
-    font-weight: bold;
-    color: #1a5276;
+.grade-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
 }
 
-/* Panel de administración */
+.grade-table tr:hover td {
+    background: rgba(56, 189, 248, 0.04);
+}
+
+/* Panel admin */
 .admin-add {
     display: flex;
     gap: 10px;
-    margin-bottom: 15px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+    align-items: center;
 }
 
 .admin-add input[type="text"] {
     flex: 1;
-    max-width: 400px;
+    min-width: 180px;
 }
 
 .token-box {
-    background: #eaf6ff;
-    border: 1px solid #b3d9f2;
-    border-radius: 6px;
-    padding: 12px;
-    margin-top: 10px;
+    background: rgba(46, 204, 113, 0.08);
+    border: 1px solid rgba(46, 204, 113, 0.3);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin-top: 12px;
+    font-size: 14px;
 }
 
 .btn-copy {
-    background: #ecf0f1;
-    border: 1px solid #bdc3c7;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: rgba(56, 189, 248, 0.1);
+    color: var(--primary);
+    border: 1px solid var(--border-bright);
     border-radius: 4px;
-    padding: 3px 8px;
-    font-size: 12px;
+    padding: 4px 10px;
     cursor: pointer;
     margin-left: 6px;
 }
 
 .btn-copy:hover {
-    background: #dfe6e9;
+    background: rgba(56, 189, 248, 0.2);
 }
 
 .btn-danger {
-    color: #c0392b;
-    border-color: #e6b0aa;
+    color: var(--danger);
+    border-color: rgba(231, 76, 60, 0.4);
 }
 
 .btn-danger:hover {
-    background: #fdedec;
+    background: rgba(231, 76, 60, 0.12);
 }
 
 .exam-controls {
@@ -181,37 +322,49 @@ select:disabled {
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
-    padding: 10px;
-    background: #f8f9fa;
+    padding: 12px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
     border-radius: 6px;
     margin-top: 10px;
+    font-size: 13px;
+    color: var(--text-dim);
 }
 
 .exam-status {
+    font-family: var(--font-mono);
     font-weight: bold;
-    padding: 2px 10px;
+    padding: 3px 12px;
     border-radius: 10px;
-    font-size: 12px;
+    font-size: 11px;
+    letter-spacing: 1px;
 }
 
-.status-open { background: #d5f5e3; color: #1e8449; }
-.status-closed { background: #fadbd8; color: #c0392b; }
-.status-draft { background: #fdebd0; color: #9c640c; }
+.status-open { background: rgba(46, 204, 113, 0.15); color: var(--ok); border: 1px solid rgba(46, 204, 113, 0.4); }
+.status-closed { background: rgba(231, 76, 60, 0.15); color: var(--danger); border: 1px solid rgba(231, 76, 60, 0.4); }
+.status-draft { background: rgba(243, 156, 18, 0.15); color: var(--warn); border: 1px solid rgba(243, 156, 18, 0.4); }
 
 code {
-    background: #f4f4f4;
-    padding: 2px 5px;
-    border-radius: 3px;
-    font-size: 13px;
+    font-family: var(--font-mono);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    color: var(--primary);
     user-select: all;
 }
+
+/* Materias / exámenes (alumno) */
 .subject-card {
     margin-bottom: 20px;
+    border-left: 3px solid var(--primary-dim);
 }
 
 .subject-desc {
-    color: #666;
+    color: var(--text-dim);
     margin: 4px 0 12px;
+    font-size: 14px;
 }
 
 .exam-row {
@@ -219,8 +372,8 @@ code {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 0;
-    border-top: 1px solid #eee;
+    padding: 12px 0;
+    border-top: 1px solid var(--border);
 }
 
 .exam-info {
@@ -230,12 +383,13 @@ code {
 }
 
 .exam-meta {
-    font-size: 13px;
-    color: #888;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-mute);
 }
 
 .empty-msg {
-    color: #888;
+    color: var(--text-mute);
     font-style: italic;
 }
 
@@ -250,9 +404,10 @@ code {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: #eef2ff;
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid var(--border-bright);
     border-radius: 14px;
-    padding: 4px 10px;
+    padding: 4px 12px;
     font-size: 13px;
 }
 
@@ -261,7 +416,7 @@ code {
     background: none;
     cursor: pointer;
     font-size: 15px;
-    color: #c0392b;
+    color: var(--danger);
     padding: 0 2px;
 }
 
@@ -271,7 +426,10 @@ code {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+    background:
+        radial-gradient(ellipse at 20% 0%, rgba(56, 189, 248, 0.08) 0%, transparent 50%),
+        radial-gradient(ellipse at 80% 100%, rgba(14, 116, 144, 0.07) 0%, transparent 50%),
+        var(--bg-deep);
 }
 
 .portal {
@@ -280,14 +438,27 @@ code {
 }
 
 .portal-header h1 {
-    color: #fff;
-    font-size: 3rem;
-    letter-spacing: 4px;
-    margin-bottom: 4px;
+    font-size: 3.2rem;
+}
+
+.portal-brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    margin-bottom: 8px;
+}
+
+.portal-brand img {
+    height: 52px;
+    width: auto;
 }
 
 .portal-tagline {
-    color: #8892b0;
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    letter-spacing: 1px;
     margin-bottom: 40px;
 }
 
@@ -302,40 +473,91 @@ code {
     display: block;
     width: 280px;
     padding: 32px 24px;
-    background: #fff;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
     border-radius: 12px;
     text-decoration: none;
-    color: #222;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
+    color: var(--text);
+    transition: transform 0.15s ease, border-color 0.15s ease,
+                box-shadow 0.15s ease;
 }
 
 .portal-card:hover {
     transform: translateY(-4px);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    border-color: var(--primary);
+    box-shadow: 0 0 32px rgba(56, 189, 248, 0.2);
 }
 
 .portal-card h2 {
-    margin-bottom: 8px;
+    font-family: var(--font-display);
+    font-size: 1rem;
+    letter-spacing: 2px;
+    color: #fff;
+    margin-bottom: 10px;
+    text-transform: uppercase;
 }
 
 .portal-card p {
-    color: #666;
+    color: var(--text-dim);
     font-size: 14px;
-    margin-bottom: 16px;
+    margin-bottom: 18px;
 }
 
 .portal-cta {
-    color: #0f3460;
-    font-weight: bold;
-    font-size: 14px;
+    color: var(--primary);
+    font-family: var(--font-mono);
+    font-weight: 600;
+    font-size: 13px;
 }
 
 .portal-footer {
-    margin-top: 40px;
+    margin-top: 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
 }
 
 .portal-footer a {
-    color: #8892b0;
-    font-size: 13px;
+    color: var(--text-mute);
+    font-size: 12px;
+    font-family: var(--font-mono);
+}
+
+.portal-footer a:hover {
+    color: var(--primary);
+}
+
+.portal-credit {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-mute);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.portal-credit img {
+    height: 18px;
+    opacity: 0.7;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+    width: 10px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--bg-deep);
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--border-bright);
+    border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--primary-dim);
 }
