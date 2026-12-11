@@ -47,7 +47,7 @@ class AdminApp {
         document.getElementById('subjectSelect').addEventListener('change', (e) => {
             this.currentSubjectId = e.target.value;
             this.currentExamId = null;
-            this.refreshAll();
+            this.loadSubjects();  // recarga info + matrícula + exámenes + preguntas
         });
         document.getElementById('refreshSubjectsBtn').addEventListener('click', () => this.bootstrap());
         document.getElementById('addSubjectBtn').addEventListener('click', () => this.addSubject());
