@@ -304,11 +304,17 @@ _engine = None
 _Session = None
 _Base = None
 _models = None
+_schema_ready = False
 
 
 def _db():
-    """Devuelve una sesion SQLAlchemy, creando/migrando tablas si hace falta."""
-    global _engine, _Session, _Base, _models
+    """Devuelve una sesion SQLAlchemy, creando/migrando tablas si hace falta.
+
+    La migracion/seed se reintenta en cada llamada hasta que tenga exito:
+    un fallo transitorio (o una migracion a medio hacer) no deja la app
+    rota hasta el proximo deploy.
+    """
+    global _engine, _Session, _Base, _models, _schema_ready
     if _engine is None:
         from sqlalchemy import create_engine, Column, String, Float, Boolean, Text, JSON, ForeignKey, Integer, inspect, text
         from sqlalchemy.orm import declarative_base, sessionmaker
@@ -383,22 +389,28 @@ def _db():
                    'Student': Student, 'Answer': Answer}
         _engine = create_engine(os.environ['DATABASE_URL'], pool_pre_ping=True)
         _Session = sessionmaker(bind=_engine)
+    if not _schema_ready:
         _ensure_schema()
         _seed_if_empty()
+        _schema_ready = True
     return _Session()
 
 
 def _ensure_schema():
     """Crea tablas nuevas y migra schemas legacy (v1/v2 -> v3)."""
+    import logging
+    log = logging.getLogger(__name__)
     from sqlalchemy import inspect, text
     _Base.metadata.create_all(_engine)
     insp = inspect(_engine)
     tables = set(insp.get_table_names())
+    log.info('ensure_schema: tablas=%s', sorted(tables))
 
     # Migracion legacy v1: questions/answers sin exam_id
     if 'questions' in tables:
         cols = {c['name'] for c in insp.get_columns('questions')}
         if 'exam_id' not in cols:
+            log.info('ensure_schema: migrando schema v1 -> v3')
             _migrate_legacy_db()
             insp = inspect(_engine)
             tables = set(insp.get_table_names())
@@ -407,6 +419,7 @@ def _ensure_schema():
     if 'exams' in tables:
         cols = {c['name'] for c in insp.get_columns('exams')}
         if 'subject_id' not in cols:
+            log.info('ensure_schema: migrando schema v2 -> v3 (materias)')
             with _engine.begin() as conn:
                 conn.execute(text(
                     'ALTER TABLE exams ADD COLUMN subject_id VARCHAR(64)'))
@@ -428,11 +441,15 @@ def _ensure_schema():
             insp = inspect(_engine)
 
     # students sin created_at (schema intermedio)
+    insp = inspect(_engine)
+    tables = set(insp.get_table_names())
     if 'students' in tables:
         cols = {c['name'] for c in insp.get_columns('students')}
         if 'created_at' not in cols:
+            log.info('ensure_schema: agregando students.created_at')
             with _engine.begin() as conn:
                 conn.execute(text('ALTER TABLE students ADD COLUMN created_at FLOAT'))
+    log.info('ensure_schema: OK')
 
 
 def _json_dumps(value):
