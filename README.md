@@ -1,6 +1,7 @@
 # KODEX — Automated Code & Knowledge Evaluation System
 
-API REST + frontend para sistemas de evaluación de estudiantes.
+Plataforma de evaluación académica: **materias → exámenes → preguntas**,
+con matrícula por materia, multi-docente y calificación automática.
 Backend: Flask + SQLAlchemy. Almacenamiento dual: JSON local (dev/tests) o
 PostgreSQL (producción en Neon).
 
@@ -44,9 +45,10 @@ export ADMIN_TOKEN="tu-token-de-profesor"
 python app.py
 ```
 
-- Tablas `students`, `questions`, `answers` se crean solas (`create_all`).
-- Si las tablas están vacías, se siembran desde `init_questions.py` y
-  `students.json`/`ROSTER_JSON`.
+- Tablas `teachers`, `subjects`, `subject_students`, `exams`, `questions`,
+  `students`, `answers` se crean solas (`create_all`).
+- La primera vez siembra la materia `general` con todos los estudiantes
+  del roster, el examen `general` y las preguntas de `init_questions.py`.
 - `STORAGE_BACKEND=json` fuerza modo JSON aunque `DATABASE_URL` exista.
 
 ## Deploy en Render
@@ -141,9 +143,10 @@ Los tests usan un storage JSON aislado en tmp — no requieren base de datos.
 |---|---|
 | `DATABASE_URL` | Connection string PostgreSQL (Neon). Vacío = modo JSON |
 | `STORAGE_BACKEND` | `json` o `db` para forzar backend |
-| `ADMIN_TOKEN` | Token de profesor para ver todo |
+| `ADMIN_TOKEN` | Token superadmin: ve todo, gestiona docentes |
 | `ROSTER_FILE` / `ROSTER_JSON` | Lista de estudiantes (archivo o JSON inline) |
-| `QUESTIONS_FILE` / `STUDENTS_FILE` | Archivos JSON del modo local |
+| `TEACHERS_FILE` `SUBJECTS_FILE` `EXAMS_FILE` `QUESTIONS_FILE` `ANSWERS_FILE` | Archivos JSON del modo local |
+| `LEGACY_QUESTIONS_FILE` | JSON de preguntas formato antiguo (solo migración) |
 | `FLASK_DEBUG=1` | Activa debug de Flask |
 
 ## Estructura
@@ -152,8 +155,9 @@ Los tests usan un storage JSON aislado en tmp — no requieren base de datos.
 app.py               # Entry point: gunicorn app:app / flask --app app run
 kodex/               # Paquete principal
 ├── __init__.py      # create_app() (app factory), CORS, Swagger, estáticos
-├── api.py           # Blueprint: /auth /students /questions /submit /grade
-└── storage.py       # Capa de almacenamiento JSON / PostgreSQL
+├── api.py           # Blueprint: auth, materias, exámenes, preguntas,
+│                    #   matrícula, docentes, calificaciones, panel admin
+└── storage.py       # Capa de almacenamiento JSON / PostgreSQL (schema v3)
 web/                 # Frontend estático (servido por Flask en producción)
 ├── index.html       # Examen del estudiante
 ├── app.js
@@ -161,11 +165,15 @@ web/                 # Frontend estático (servido por Flask en producción)
 ├── admin.js
 └── styles.css
 tests/
-└── test_api.py      # Tests pytest (20 tests, storage JSON aislado)
+└── test_api.py      # Tests pytest (61 tests, storage JSON aislado)
 data/                # JSON de runtime (gitignored)
-├── questions_data.json
+├── teachers.json    # Docentes y sus tokens
+├── subjects.json    # Materias + matrícula
+├── exams.json       # Exámenes por materia
+├── questions.json   # Preguntas por examen
+├── answers.json     # Respuestas y calificaciones por examen
 ├── students.json    # Roster con tokens
-└── students_data.json
+└── questions_data.json  # Semilla legacy (solo migración)
 init_questions.py    # Semilla de preguntas -> data/questions_data.json
 deque.py             # Implementación de referencia (deque)
 render.yaml          # Config de deploy en Render

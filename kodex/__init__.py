@@ -37,6 +37,10 @@ def create_app():
 
     @app.route('/')
     def index():
+        return send_from_directory(WEB_DIR, 'portal.html')
+
+    @app.route('/exam')
+    def exam():
         return send_from_directory(WEB_DIR, 'index.html')
 
     @app.route('/admin')
