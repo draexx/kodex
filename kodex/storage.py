@@ -1,29 +1,42 @@
 """
 Capa de almacenamiento para KODEX.
 
-Dos backends transparentes:
-- JSON: archivos locales (desarrollo, tests). Activo por defecto.
-- PostgreSQL: activo cuando DATABASE_URL esta definida (produccion, ej. Neon).
-  Forzar con STORAGE_BACKEND=json|db.
+Schema v2 (multi-examen):
+- exams:      id, title, description, opens_at, closes_at, status, created_at
+- questions:  id, exam_id, section, position, question, points, type,
+              answer_key, test_cases
+- students:   id, name, token, created_at   (roster global)
+- answers:    (exam_id, student_id, question_id), answer, submitted_at,
+              graded, score, graded_by, graded_at
+
+Backends:
+- JSON: archivos en data/ (desarrollo, tests). Activo por defecto.
+- PostgreSQL: activo cuando DATABASE_URL esta definida. STORAGE_BACKEND
+  fuerza json|db.
 """
 import json
 import os
 import secrets
 import threading
+import time
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, 'data')
 
-QUESTIONS_FILE = os.environ.get('QUESTIONS_FILE', os.path.join(DATA_DIR, 'questions_data.json'))
-ANSWERS_FILE = os.environ.get('STUDENTS_FILE', os.path.join(DATA_DIR, 'students_data.json'))
+LEGACY_QUESTIONS_FILE = os.environ.get(
+    'LEGACY_QUESTIONS_FILE', os.path.join(DATA_DIR, 'questions_data.json'))
+EXAMS_FILE = os.environ.get('EXAMS_FILE', os.path.join(DATA_DIR, 'exams.json'))
+QUESTIONS_FILE = os.environ.get('QUESTIONS_FILE', os.path.join(DATA_DIR, 'questions.json'))
+ANSWERS_FILE = os.environ.get('STUDENTS_FILE', os.path.join(DATA_DIR, 'answers.json'))
 ROSTER_FILE = os.environ.get('ROSTER_FILE', os.path.join(DATA_DIR, 'students.json'))
 ROSTER_JSON = os.environ.get('ROSTER_JSON')
 
+DEFAULT_EXAM_ID = 'general'
 _lock = threading.RLock()
 
 
 # ---------------------------------------------------------------------------
-# Backend: JSON (archivos locales)
+# Helpers JSON
 # ---------------------------------------------------------------------------
 
 def _read_json(path, default):
@@ -83,16 +96,138 @@ def _roster_json():
     return roster
 
 
+# ---------------------------------------------------------------------------
+# Backend JSON — stores normalizados (espejo del schema v2)
+# ---------------------------------------------------------------------------
+# exams.json:     {exam_id: {title, description, opens_at, closes_at, status, created_at}}
+# questions.json: {qid: {exam_id, section, position, question, points, type,
+#                        answer_key, test_cases}}
+# answers.json:   {exam_id: {student_id: {qid: {answer, submitted_at, graded,
+#                        score, graded_by, graded_at}}}}
+
+_json_migrated = False
+
+
+def _legacy_questions_data():
+    """Formato viejo: {section: [questions]}. Solo para migracion."""
+    return _read_json(LEGACY_QUESTIONS_FILE, {})
+
+
+def _looks_like_legacy_answers(data, exam_ids):
+    """True si el formato es {sid: {qid: entry}} en vez de {exam: {sid: ...}}."""
+    if not data:
+        return False
+    if any(k in exam_ids for k in data.keys()):
+        return False
+    sample = next(iter(data.values()), {})
+    return isinstance(sample, dict) and any(
+        isinstance(v, dict) and 'answer' in v for v in sample.values()
+    )
+
+
+def _migrate_json_files():
+    """Convierte files JSON legacy al schema v2. Idempotente."""
+    global _json_migrated
+    if _json_migrated:
+        return
+    _json_migrated = True
+
+    exams = _read_json(EXAMS_FILE, {})
+    questions = _read_json(QUESTIONS_FILE, {})
+    answers = _read_json(ANSWERS_FILE, {})
+
+    # 1) Examen por defecto si no hay ninguno
+    if not exams:
+        exams[DEFAULT_EXAM_ID] = {
+            'title': 'Examen general',
+            'description': '',
+            'opens_at': None,
+            'closes_at': None,
+            'status': 'open',
+            'created_at': time.time(),
+        }
+
+    # 2) Preguntas: formato viejo {section: [...]} -> {qid: {...}}
+    if not questions:
+        legacy = _legacy_questions_data()
+        if legacy and any(isinstance(v, list) for v in legacy.values()):
+            for section, qs in legacy.items():
+                for i, q in enumerate(qs):
+                    qid = str(q.get('id'))
+                    questions[qid] = {
+                        'exam_id': DEFAULT_EXAM_ID,
+                        'section': section,
+                        'position': i,
+                        'question': q.get('question', ''),
+                        'points': q.get('points', 0),
+                        'type': q.get('type', 'text'),
+                        'answer_key': q.get('answer_key'),
+                        'test_cases': q.get('test_cases'),
+                    }
+
+    # 3) Respuestas: {sid: {qid: entry}} -> {exam_id: {sid: {qid: entry}}}
+    if _looks_like_legacy_answers(answers, set(exams.keys())):
+        migrated = {DEFAULT_EXAM_ID: {}}
+        for sid, qs in answers.items():
+            migrated[DEFAULT_EXAM_ID][sid] = {}
+            for qid, entry in (qs or {}).items():
+                migrated[DEFAULT_EXAM_ID][sid][qid] = {
+                    'answer': entry.get('answer', ''),
+                    'submitted_at': entry.get('timestamp') or entry.get('submitted_at'),
+                    'graded': bool(entry.get('graded')),
+                    'score': entry.get('score', 0),
+                    'graded_by': entry.get('graded_by'),
+                    'graded_at': entry.get('graded_at'),
+                }
+        answers = migrated
+
+    _write_json_atomic(EXAMS_FILE, exams)
+    if questions:
+        _write_json_atomic(QUESTIONS_FILE, questions)
+    if answers:
+        _write_json_atomic(ANSWERS_FILE, answers)
+
+
+def _exams_json():
+    _migrate_json_files()
+    return _read_json(EXAMS_FILE, {})
+
+
 def _questions_json():
+    _migrate_json_files()
     return _read_json(QUESTIONS_FILE, {})
 
 
 def _answers_json():
+    _migrate_json_files()
     return _read_json(ANSWERS_FILE, {})
 
 
+def _exam_active(exam, now=None):
+    """True si el examen esta abierto y dentro de su ventana."""
+    if not exam or exam.get('status') != 'open':
+        return False
+    now = now if now is not None else time.time()
+    opens = exam.get('opens_at')
+    closes = exam.get('closes_at')
+    if opens is not None and now < opens:
+        return False
+    if closes is not None and now > closes:
+        return False
+    return True
+
+
+def _next_id(store, prefix='q'):
+    nums = []
+    for k in store:
+        digits = ''.join(ch for ch in str(k) if ch.isdigit())
+        if digits:
+            nums.append(int(digits))
+    return f'{prefix}{max(nums) + 1 if nums else 1}'
+
+
 # ---------------------------------------------------------------------------
-# Backend: PostgreSQL (SQLAlchemy)
+# Backend PostgreSQL
 # ---------------------------------------------------------------------------
 
 _engine = None
@@ -102,86 +237,228 @@ _models = None
 
 
 def _db():
-    """Devuelve una sesion SQLAlchemy, creando tablas y seed si es necesario."""
+    """Devuelve una sesion SQLAlchemy, creando/migrando tablas si hace falta."""
     global _engine, _Session, _Base, _models
     if _engine is None:
-        from sqlalchemy import create_engine
+        from sqlalchemy import create_engine, Column, String, Float, Boolean, Text, JSON, ForeignKey, Integer, inspect, text
         from sqlalchemy.orm import declarative_base, sessionmaker
 
         _Base = declarative_base()
-        from sqlalchemy import Column, String, Float, Boolean, Text, JSON, ForeignKey
 
-        class Student(_Base):
-            __tablename__ = 'students'
-            id = Column(String(32), primary_key=True)
-            name = Column(String(200), nullable=False)
-            token = Column(String(64), unique=True, nullable=False, index=True)
+        class Exam(_Base):
+            __tablename__ = 'exams'
+            id = Column(String(64), primary_key=True)
+            title = Column(String(200), nullable=False)
+            description = Column(Text)
+            opens_at = Column(Float)
+            closes_at = Column(Float)
+            status = Column(String(20), nullable=False, default='draft')
+            created_at = Column(Float)
 
         class Question(_Base):
             __tablename__ = 'questions'
             id = Column(String(64), primary_key=True)
+            exam_id = Column(String(64), ForeignKey('exams.id'), nullable=False, index=True)
             section = Column(String(50), nullable=False)
+            position = Column(Integer, default=0)
             question = Column(Text, nullable=False)
             points = Column(Float, nullable=False)
             type = Column(String(20), nullable=False)
             answer_key = Column(JSON)
             test_cases = Column(JSON)
 
+        class Student(_Base):
+            __tablename__ = 'students'
+            id = Column(String(32), primary_key=True)
+            name = Column(String(200), nullable=False)
+            token = Column(String(64), unique=True, nullable=False, index=True)
+            created_at = Column(Float)
+
         class Answer(_Base):
             __tablename__ = 'answers'
+            exam_id = Column(String(64), ForeignKey('exams.id'), primary_key=True)
             student_id = Column(String(32), ForeignKey('students.id'), primary_key=True)
             question_id = Column(String(64), ForeignKey('questions.id'), primary_key=True)
             answer = Column(Text)
-            timestamp = Column(Float)
+            submitted_at = Column(Float)
             graded = Column(Boolean, default=False)
             score = Column(Float, default=0)
+            graded_by = Column(String(100))
+            graded_at = Column(Float)
 
-        _models = {'Student': Student, 'Question': Question, 'Answer': Answer}
+        _models = {'Exam': Exam, 'Question': Question,
+                   'Student': Student, 'Answer': Answer}
         _engine = create_engine(os.environ['DATABASE_URL'], pool_pre_ping=True)
-        _Base.metadata.create_all(_engine)
         _Session = sessionmaker(bind=_engine)
+        _ensure_schema()
         _seed_if_empty()
     return _Session()
 
 
+def _ensure_schema():
+    """Crea tablas nuevas y migra el schema legacy (questions/answers planos)."""
+    from sqlalchemy import inspect, text
+    _Base.metadata.create_all(_engine)
+    insp = inspect(_engine)
+    tables = set(insp.get_table_names())
+
+    # Migracion legacy: questions/answers sin exam_id
+    if 'questions' in tables:
+        cols = {c['name'] for c in insp.get_columns('questions')}
+        if 'exam_id' not in cols:
+            _migrate_legacy_db()
+            insp = inspect(_engine)  # refrescar tras migracion
+
+    # students sin created_at (schema intermedio)
+    if 'students' in tables:
+        cols = {c['name'] for c in insp.get_columns('students')}
+        if 'created_at' not in cols:
+            with _engine.begin() as conn:
+                conn.execute(text('ALTER TABLE students ADD COLUMN created_at FLOAT'))
+
+
+def _json_dumps(value):
+    """Serializa para columnas JSON en inserts raw (psycopg no adapta dict)."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _migrate_legacy_db():
+    """migrate schema v1 -> v2 preservando datos."""
+    from sqlalchemy import text
+    s = _Session()
+    try:
+        s.execute(text('ALTER TABLE questions RENAME TO _questions_old'))
+        s.execute(text('ALTER TABLE answers RENAME TO _answers_old'))
+        _Base.metadata.create_all(_engine)  # crea exams/questions/answers nuevas
+
+        exam_id = DEFAULT_EXAM_ID
+        s.execute(text(
+            "INSERT INTO exams (id, title, description, opens_at, closes_at,"
+            " status, created_at) VALUES (:id, 'Examen general', NULL, NULL,"
+            " NULL, 'open', :now)"), {'id': exam_id, 'now': time.time()})
+
+        old_questions = s.execute(text('SELECT * FROM _questions_old')).fetchall()
+        colnames = [d[0] for d in s.execute(text('SELECT * FROM _questions_old LIMIT 1')).description] if old_questions else []
+        for idx, row in enumerate(old_questions):
+            mapping = dict(zip(colnames, row)) if colnames else {}
+            qid = str(mapping.get('id'))
+            section = mapping.get('section') or 'general'
+            s.execute(text(
+                "INSERT INTO questions (id, exam_id, section, position, question,"
+                " points, type, answer_key, test_cases) VALUES (:id, :eid, :sec,"
+                " :pos, :q, :pts, :typ, :ak, :tc)"), {
+                'id': qid, 'eid': exam_id, 'sec': section, 'pos': idx,
+                'q': mapping.get('question', ''), 'pts': mapping.get('points', 0),
+                'typ': mapping.get('type', 'text'),
+                'ak': _json_dumps(mapping.get('answer_key')),
+                'tc': _json_dumps(mapping.get('test_cases')),
+            })
+
+        old_answers = s.execute(text('SELECT * FROM _answers_old')).fetchall()
+        acols = [d[0] for d in s.execute(text('SELECT * FROM _answers_old LIMIT 1')).description] if old_answers else []
+        for row in old_answers:
+            m = dict(zip(acols, row)) if acols else {}
+            s.execute(text(
+                "INSERT INTO answers (exam_id, student_id, question_id, answer,"
+                " submitted_at, graded, score, graded_by, graded_at) VALUES"
+                " (:eid, :sid, :qid, :ans, :ts, :gr, :sc, NULL, NULL)"), {
+                'eid': exam_id, 'sid': str(m.get('student_id')),
+                'qid': str(m.get('question_id')), 'ans': m.get('answer'),
+                'ts': m.get('timestamp') or m.get('submitted_at'),
+                'gr': bool(m.get('graded')), 'sc': m.get('score', 0),
+            })
+
+        s.execute(text('DROP TABLE _questions_old'))
+        s.execute(text('DROP TABLE _answers_old'))
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+
+
+def _seed_if_empty():
+    s = _Session()
+    try:
+        Exam, Question, Student = (_models['Exam'], _models['Question'], _models['Student'])
+        if s.query(Exam).count() == 0:
+            # Intentar sembrar desde JSON legacy o questions_data
+            seeded = _seed_exams_from_json(s)
+            if not seeded:
+                s.add(Exam(id=DEFAULT_EXAM_ID, title='Examen general',
+                           description='', opens_at=None, closes_at=None,
+                           status='open', created_at=time.time()))
+                s.commit()
+        if s.query(Student).count() == 0:
+            for sid, r in _normalize_roster(_raw_roster()).items():
+                s.add(Student(id=sid, name=r['name'], token=r['token'],
+                              created_at=time.time()))
+            s.commit()
+        if s.query(Question).count() == 0:
+            _seed_questions_from_json(s)
+    finally:
+        s.close()
+
+
 def _seed_questions_source():
-    """Preguntas semilla: init_questions.py o questions_data.json."""
+    """Preguntas semilla legacy: init_questions.py o questions_data.json."""
     try:
         from init_questions import questions_db
         if questions_db:
             return questions_db
     except Exception:
         pass
-    return _questions_json()
+    return _legacy_questions_data()
 
 
-def _seed_if_empty():
-    s = _Session()
-    try:
-        Student, Question = _models['Student'], _models['Question']
-        if s.query(Student).count() == 0:
-            for sid, r in _normalize_roster(_raw_roster()).items():
-                s.add(Student(id=sid, name=r['name'], token=r['token']))
-            s.commit()
-        if s.query(Question).count() == 0:
-            for section, questions in _seed_questions_source().items():
-                for q in questions:
-                    s.add(Question(
-                        id=str(q['id']),
-                        section=section,
-                        question=q.get('question', ''),
-                        points=q.get('points', 0),
-                        type=q.get('type', 'text'),
-                        answer_key=q.get('answer_key'),
-                        test_cases=q.get('test_cases'),
-                    ))
-            s.commit()
-    finally:
-        s.close()
+def _seed_exams_from_json(s):
+    """Si existe exams.json (modo JSON), sembrar exams+questions en DB."""
+    exams = _read_json(EXAMS_FILE, {})
+    if not exams:
+        return False
+    Exam, Question = _models['Exam'], _models['Question']
+    for eid, e in exams.items():
+        s.add(Exam(id=eid, title=e.get('title', eid),
+                   description=e.get('description', ''),
+                   opens_at=e.get('opens_at'), closes_at=e.get('closes_at'),
+                   status=e.get('status', 'draft'),
+                   created_at=e.get('created_at') or time.time()))
+    questions = _read_json(QUESTIONS_FILE, {})
+    for qid, q in questions.items():
+        s.add(Question(id=qid, exam_id=q['exam_id'], section=q.get('section', 'general'),
+                       position=q.get('position', 0), question=q.get('question', ''),
+                       points=q.get('points', 0), type=q.get('type', 'text'),
+                       answer_key=q.get('answer_key'), test_cases=q.get('test_cases')))
+    s.commit()
+    return True
+
+
+def _seed_questions_from_json(s):
+    """Sembrar preguntas del formato legacy {section: [...]} al exam general."""
+    Exam, Question = _models['Exam'], _models['Question']
+    exam = s.query(Exam).filter_by(id=DEFAULT_EXAM_ID).first()
+    if not exam:
+        return
+    src = _seed_questions_source()
+    for section, questions in src.items():
+        if not isinstance(questions, list):
+            continue
+        for i, q in enumerate(questions):
+            s.add(Question(id=str(q['id']), exam_id=DEFAULT_EXAM_ID, section=section,
+                           position=i, question=q.get('question', ''),
+                           points=q.get('points', 0), type=q.get('type', 'text'),
+                           answer_key=q.get('answer_key'),
+                           test_cases=q.get('test_cases')))
+    s.commit()
 
 
 # ---------------------------------------------------------------------------
-# API publica de almacenamiento
+# Backend dispatch
 # ---------------------------------------------------------------------------
 
 def _use_db():
@@ -190,6 +467,282 @@ def _use_db():
         return forced == 'db'
     return bool(os.environ.get('DATABASE_URL'))
 
+
+# ---------------------------------------------------------------------------
+# API publica — exams
+# ---------------------------------------------------------------------------
+
+def list_exams():
+    """{exam_id: {title, description, opens_at, closes_at, status, created_at}}"""
+    if _use_db():
+        s = _db()
+        try:
+            Exam = _models['Exam']
+            return {
+                e.id: {
+                    'title': e.title, 'description': e.description or '',
+                    'opens_at': e.opens_at, 'closes_at': e.closes_at,
+                    'status': e.status, 'created_at': e.created_at,
+                }
+                for e in s.query(Exam).all()
+            }
+        finally:
+            s.close()
+    return dict(_exams_json())
+
+
+def get_exam(exam_id):
+    return list_exams().get(str(exam_id))
+
+
+def exam_is_active(exam_id, now=None):
+    exam = get_exam(exam_id)
+    return _exam_active(exam, now)
+
+
+def active_exam(now=None):
+    """Examen abierto actualmente (status=open y dentro de ventana)."""
+    for eid, exam in list_exams().items():
+        if _exam_active(exam, now):
+            return {'id': eid, **exam}
+    return None
+
+
+def create_exam(title, description='', opens_at=None, closes_at=None):
+    title = (title or '').strip()
+    if not title:
+        raise ValueError('El título es requerido')
+    exam_id = _slugify(title)
+    exam = {
+        'title': title, 'description': description or '',
+        'opens_at': opens_at, 'closes_at': closes_at,
+        'status': 'draft', 'created_at': time.time(),
+    }
+    if _use_db():
+        s = _db()
+        try:
+            Exam = _models['Exam']
+            base, n = exam_id, 1
+            while s.query(Exam).filter_by(id=exam_id).first():
+                n += 1
+                exam_id = f'{base}-{n}'
+            s.add(Exam(id=exam_id, title=title, description=description or '',
+                       opens_at=opens_at, closes_at=closes_at,
+                       status='draft', created_at=time.time()))
+            s.commit()
+            return {'id': exam_id, **exam}
+        finally:
+            s.close()
+    with _lock:
+        exams = _exams_json()
+        base, n = exam_id, 1
+        while exam_id in exams:
+            n += 1
+            exam_id = f'{base}-{n}'
+        exam['id'] = exam_id
+        exams[exam_id] = exam
+        _write_json_atomic(EXAMS_FILE, exams)
+        return {'id': exam_id, **exam}
+
+
+def update_exam(exam_id, fields):
+    """Actualiza campos permitidos del examen. None si no existe."""
+    exam_id = str(exam_id)
+    allowed = {'title', 'description', 'opens_at', 'closes_at', 'status'}
+    fields = {k: v for k, v in (fields or {}).items() if k in allowed}
+    if 'status' in fields and fields['status'] not in ('draft', 'open', 'closed'):
+        raise ValueError('status debe ser draft|open|closed')
+    if _use_db():
+        s = _db()
+        try:
+            Exam = _models['Exam']
+            e = s.query(Exam).filter_by(id=exam_id).first()
+            if not e:
+                return None
+            for k, v in fields.items():
+                setattr(e, k, v)
+            s.commit()
+            return {'id': e.id, 'title': e.title, 'description': e.description or '',
+                    'opens_at': e.opens_at, 'closes_at': e.closes_at,
+                    'status': e.status, 'created_at': e.created_at}
+        finally:
+            s.close()
+    with _lock:
+        exams = _exams_json()
+        if exam_id not in exams:
+            return None
+        exams[exam_id].update(fields)
+        _write_json_atomic(EXAMS_FILE, exams)
+        return {'id': exam_id, **exams[exam_id]}
+
+
+def _slugify(title):
+    import re
+    import unicodedata
+    t = unicodedata.normalize('NFKD', title).encode('ascii', 'ignore').decode()
+    t = re.sub(r'[^a-zA-Z0-9]+', '-', t).strip('-').lower()
+    return t or 'exam'
+
+
+# ---------------------------------------------------------------------------
+# API publica — questions
+# ---------------------------------------------------------------------------
+
+def _q_public(q, exam_id=None):
+    return {
+        'id': q['id'], 'exam_id': q.get('exam_id', exam_id),
+        'section': q.get('section', ''), 'position': q.get('position', 0),
+        'question': q.get('question', ''), 'points': q.get('points', 0),
+        'type': q.get('type', 'text'),
+        'answer_key': q.get('answer_key'), 'test_cases': q.get('test_cases'),
+    }
+
+
+def list_questions(exam_id=None):
+    """{section: [questions]} ordenadas por position. None = todas."""
+    exam_id = str(exam_id) if exam_id else None
+    out = {}
+    if _use_db():
+        s = _db()
+        try:
+            Question = _models['Question']
+            q = s.query(Question).order_by(Question.position)
+            if exam_id:
+                q = q.filter_by(exam_id=exam_id)
+            for row in q.all():
+                item = _q_public({
+                    'id': row.id, 'exam_id': row.exam_id, 'section': row.section,
+                    'position': row.position, 'question': row.question,
+                    'points': row.points, 'type': row.type,
+                    'answer_key': row.answer_key, 'test_cases': row.test_cases,
+                })
+                out.setdefault(row.section, []).append(item)
+            return out
+        finally:
+            s.close()
+    for qid, q in _questions_json().items():
+        if exam_id and q.get('exam_id') != exam_id:
+            continue
+        item = _q_public({'id': qid, **q})
+        out.setdefault(q.get('section', 'general'), []).append(item)
+    for section in out:
+        out[section].sort(key=lambda x: x.get('position', 0))
+    return out
+
+
+def get_question(qid):
+    qid = str(qid)
+    if _use_db():
+        s = _db()
+        try:
+            row = s.query(_models['Question']).filter_by(id=qid).first()
+            if not row:
+                return None
+            return _q_public({
+                'id': row.id, 'exam_id': row.exam_id, 'section': row.section,
+                'position': row.position, 'question': row.question,
+                'points': row.points, 'type': row.type,
+                'answer_key': row.answer_key, 'test_cases': row.test_cases,
+            })
+        finally:
+            s.close()
+    q = _questions_json().get(qid)
+    return _q_public({'id': qid, **q}) if q else None
+
+
+def valid_question_ids(exam_id=None):
+    exam_id = str(exam_id) if exam_id else None
+    ids = set()
+    for questions in list_questions(exam_id).values():
+        for q in questions:
+            ids.add(str(q['id']))
+    return ids
+
+
+def create_question(exam_id, section, question, points, qtype='text',
+                    answer_key=None, test_cases=None, qid=None):
+    exam_id = str(exam_id)
+    if get_exam(exam_id) is None:
+        raise ValueError(f'Examen inexistente: {exam_id}')
+    question = (question or '').strip()
+    if not question:
+        raise ValueError('La pregunta es requerida')
+    points = float(points or 0)
+    if points <= 0:
+        raise ValueError('points debe ser > 0')
+    if qtype not in ('text', 'code', 'choice'):
+        raise ValueError('type debe ser text|code|choice')
+
+    store_section = section or 'general'
+    if _use_db():
+        s = _db()
+        try:
+            Question = _models['Question']
+            if not qid:
+                existing = {q.id for q in s.query(Question).all()}
+                qid = _next_id(existing)
+                while qid in existing:
+                    qid = _next_id(existing)
+            max_pos = s.query(Question).filter_by(
+                exam_id=exam_id, section=store_section).count()
+            s.add(Question(id=str(qid), exam_id=exam_id, section=store_section,
+                           position=max_pos, question=question, points=points,
+                           type=qtype, answer_key=answer_key,
+                           test_cases=test_cases))
+            s.commit()
+            return get_question(qid)
+        finally:
+            s.close()
+    with _lock:
+        store = _questions_json()
+        if not qid:
+            qid = _next_id(store)
+            while qid in store:
+                qid = _next_id(store)
+        max_pos = sum(
+            1 for q in store.values()
+            if q.get('exam_id') == exam_id and q.get('section') == store_section
+        )
+        store[str(qid)] = {
+            'exam_id': exam_id, 'section': store_section, 'position': max_pos,
+            'question': question, 'points': points, 'type': qtype,
+            'answer_key': answer_key, 'test_cases': test_cases,
+        }
+        _write_json_atomic(QUESTIONS_FILE, store)
+        return get_question(qid)
+
+
+def delete_question(qid):
+    qid = str(qid)
+    if _use_db():
+        s = _db()
+        try:
+            row = s.query(_models['Question']).filter_by(id=qid).first()
+            if not row:
+                return False
+            s.query(_models['Answer']).filter_by(question_id=qid).delete()
+            s.delete(row)
+            s.commit()
+            return True
+        finally:
+            s.close()
+    with _lock:
+        store = _questions_json()
+        if qid not in store:
+            return False
+        del store[qid]
+        _write_json_atomic(QUESTIONS_FILE, store)
+        answers = _answers_json()
+        for exam in answers.values():
+            for student_answers in exam.values():
+                student_answers.pop(qid, None)
+        _write_json_atomic(ANSWERS_FILE, answers)
+        return True
+
+
+# ---------------------------------------------------------------------------
+# API publica — students (roster global)
+# ---------------------------------------------------------------------------
 
 def list_students():
     """{student_id: nombre}"""
@@ -217,7 +770,6 @@ def get_student(student_id):
 
 
 def find_student_by_token(token):
-    """Busca estudiante por token. None si no existe."""
     if not token:
         return None
     if _use_db():
@@ -233,141 +785,6 @@ def find_student_by_token(token):
     return None
 
 
-def list_questions():
-    """{seccion: [preguntas completas, con answer_key/test_cases]}"""
-    if _use_db():
-        s = _db()
-        try:
-            out = {}
-            for q in s.query(_models['Question']).all():
-                out.setdefault(q.section, []).append({
-                    'id': q.id,
-                    'question': q.question,
-                    'points': q.points,
-                    'type': q.type,
-                    'answer_key': q.answer_key,
-                    'test_cases': q.test_cases,
-                })
-            return out
-        finally:
-            s.close()
-    raw = _questions_json()
-    return {
-        section: [
-            {
-                'id': str(q['id']),
-                'question': q.get('question', ''),
-                'points': q.get('points', 0),
-                'type': q.get('type', 'text'),
-                'answer_key': q.get('answer_key'),
-                'test_cases': q.get('test_cases'),
-            }
-            for q in questions
-        ]
-        for section, questions in raw.items()
-    }
-
-
-def valid_question_ids():
-    ids = set()
-    for questions in list_questions().values():
-        for q in questions:
-            ids.add(str(q['id']))
-    return ids
-
-
-def get_answers(student_id):
-    """{question_id: {answer, timestamp, graded, score}}"""
-    student_id = str(student_id)
-    if _use_db():
-        s = _db()
-        try:
-            Answer = _models['Answer']
-            return {
-                a.question_id: {
-                    'answer': a.answer,
-                    'timestamp': a.timestamp,
-                    'graded': bool(a.graded),
-                    'score': a.score or 0,
-                }
-                for a in s.query(Answer).filter_by(student_id=student_id).all()
-            }
-        finally:
-            s.close()
-    return dict(_answers_json().get(student_id, {}))
-
-
-def save_answers(student_id, answers, timestamp):
-    """answers: {question_id: texto}. Upsert por pregunta."""
-    student_id = str(student_id)
-    if _use_db():
-        s = _db()
-        try:
-            Answer = _models['Answer']
-            for qid, text in answers.items():
-                row = s.query(Answer).filter_by(
-                    student_id=student_id, question_id=str(qid)
-                ).first()
-                if row is None:
-                    s.add(Answer(
-                        student_id=student_id, question_id=str(qid),
-                        answer=text, timestamp=timestamp,
-                        graded=False, score=0,
-                    ))
-                else:
-                    row.answer = text
-                    row.timestamp = timestamp
-                    row.graded = False
-                    row.score = 0
-            s.commit()
-        finally:
-            s.close()
-        return
-    with _lock:
-        data = _answers_json()
-        bucket = data.setdefault(student_id, {})
-        for qid, text in answers.items():
-            bucket[str(qid)] = {
-                'answer': text,
-                'timestamp': timestamp,
-                'graded': False,
-                'score': 0,
-            }
-        _write_json_atomic(ANSWERS_FILE, data)
-
-
-def save_grades(student_id, grades):
-    """grades: {question_id: {'score': x, 'graded': bool}}"""
-    student_id = str(student_id)
-    if _use_db():
-        s = _db()
-        try:
-            Answer = _models['Answer']
-            for qid, g in grades.items():
-                row = s.query(Answer).filter_by(
-                    student_id=student_id, question_id=str(qid)
-                ).first()
-                if row is not None:
-                    row.score = g['score']
-                    row.graded = g['graded']
-            s.commit()
-        finally:
-            s.close()
-        return
-    with _lock:
-        data = _answers_json()
-        bucket = data.get(student_id, {})
-        for qid, g in grades.items():
-            if qid in bucket:
-                bucket[qid]['score'] = g['score']
-                bucket[qid]['graded'] = g['graded']
-        _write_json_atomic(ANSWERS_FILE, data)
-
-
-# ---------------------------------------------------------------------------
-# Administración de estudiantes (dashboard del profesor)
-# ---------------------------------------------------------------------------
-
 def list_students_full():
     """{id: {'name', 'token'}} — incluye tokens (solo admin)."""
     if _use_db():
@@ -382,9 +799,9 @@ def list_students_full():
     return dict(_roster_json())
 
 
-def _next_student_id(roster):
+def _next_student_id(existing_ids):
     ids = []
-    for sid in roster:
+    for sid in existing_ids:
         try:
             ids.append(int(sid))
         except (TypeError, ValueError):
@@ -393,7 +810,7 @@ def _next_student_id(roster):
 
 
 def create_student(name):
-    """Crea un estudiante con token autogenerado. Devuelve {'id','name','token'}."""
+    """Crea un estudiante con token autogenerado."""
     name = (name or '').strip()
     if not name:
         raise ValueError('El nombre es requerido')
@@ -403,10 +820,12 @@ def create_student(name):
         s = _db()
         try:
             Student = _models['Student']
-            new_id = _next_student_id({st.id: {} for st in s.query(Student).all()})
-            while s.query(Student).filter_by(id=new_id).first():
+            existing = {st.id for st in s.query(Student).all()}
+            new_id = _next_student_id(existing)
+            while new_id in existing:
                 new_id = str(int(new_id) + 1)
-            s.add(Student(id=new_id, name=name, token=token))
+            s.add(Student(id=new_id, name=name, token=token,
+                          created_at=time.time()))
             s.commit()
             return {'id': new_id, 'name': name, 'token': token}
         finally:
@@ -419,7 +838,7 @@ def create_student(name):
         )
     with _lock:
         roster = _roster_json()
-        new_id = _next_student_id(roster)
+        new_id = _next_student_id(roster.keys())
         while new_id in roster:
             new_id = str(int(new_id) + 1)
         roster[new_id] = {'name': name, 'token': token}
@@ -428,7 +847,7 @@ def create_student(name):
 
 
 def delete_student(student_id):
-    """Elimina estudiante y sus respuestas. False si no existe."""
+    """Elimina estudiante y sus respuestas en todos los examenes."""
     student_id = str(student_id)
     if _use_db():
         s = _db()
@@ -455,6 +874,113 @@ def delete_student(student_id):
         del roster[student_id]
         _write_json_atomic(ROSTER_FILE, roster)
         answers = _answers_json()
-        answers.pop(student_id, None)
+        for exam_answers in answers.values():
+            exam_answers.pop(student_id, None)
         _write_json_atomic(ANSWERS_FILE, answers)
         return True
+
+
+# ---------------------------------------------------------------------------
+# API publica — answers (por examen)
+# ---------------------------------------------------------------------------
+
+def get_answers(student_id, exam_id):
+    """{question_id: {answer, submitted_at, graded, score, ...}}"""
+    student_id, exam_id = str(student_id), str(exam_id)
+    if _use_db():
+        s = _db()
+        try:
+            Answer = _models['Answer']
+            return {
+                a.question_id: {
+                    'answer': a.answer,
+                    'submitted_at': a.submitted_at,
+                    'graded': bool(a.graded),
+                    'score': a.score or 0,
+                    'graded_by': a.graded_by,
+                    'graded_at': a.graded_at,
+                }
+                for a in s.query(Answer).filter_by(
+                    exam_id=exam_id, student_id=student_id).all()
+            }
+        finally:
+            s.close()
+    exam_answers = _answers_json().get(exam_id, {})
+    return dict(exam_answers.get(student_id, {}))
+
+
+def save_answers(student_id, exam_id, answers, timestamp):
+    """answers: {question_id: texto}. Upsert por pregunta."""
+    student_id, exam_id = str(student_id), str(exam_id)
+    if _use_db():
+        s = _db()
+        try:
+            Answer = _models['Answer']
+            for qid, text in answers.items():
+                row = s.query(Answer).filter_by(
+                    exam_id=exam_id, student_id=student_id,
+                    question_id=str(qid)).first()
+                if row is None:
+                    s.add(Answer(
+                        exam_id=exam_id, student_id=student_id,
+                        question_id=str(qid), answer=text,
+                        submitted_at=timestamp, graded=False, score=0,
+                    ))
+                else:
+                    row.answer = text
+                    row.submitted_at = timestamp
+                    row.graded = False
+                    row.score = 0
+                    row.graded_by = None
+                    row.graded_at = None
+            s.commit()
+        finally:
+            s.close()
+        return
+    with _lock:
+        data = _answers_json()
+        bucket = data.setdefault(exam_id, {}).setdefault(student_id, {})
+        for qid, text in answers.items():
+            bucket[str(qid)] = {
+                'answer': text,
+                'submitted_at': timestamp,
+                'graded': False,
+                'score': 0,
+                'graded_by': None,
+                'graded_at': None,
+            }
+        _write_json_atomic(ANSWERS_FILE, data)
+
+
+def save_grades(student_id, exam_id, grades, graded_by=None):
+    """grades: {question_id: {'score': x, 'graded': bool}}"""
+    student_id, exam_id = str(student_id), str(exam_id)
+    if _use_db():
+        s = _db()
+        try:
+            Answer = _models['Answer']
+            for qid, g in grades.items():
+                row = s.query(Answer).filter_by(
+                    exam_id=exam_id, student_id=student_id,
+                    question_id=str(qid)).first()
+                if row is not None:
+                    row.score = g['score']
+                    row.graded = g['graded']
+                    if g['graded']:
+                        row.graded_by = graded_by
+                        row.graded_at = time.time()
+            s.commit()
+        finally:
+            s.close()
+        return
+    with _lock:
+        data = _answers_json()
+        bucket = data.get(exam_id, {}).get(student_id, {})
+        for qid, g in grades.items():
+            if qid in bucket:
+                bucket[qid]['score'] = g['score']
+                bucket[qid]['graded'] = g['graded']
+                if g['graded']:
+                    bucket[qid]['graded_by'] = graded_by
+                    bucket[qid]['graded_at'] = time.time()
+        _write_json_atomic(ANSWERS_FILE, data)

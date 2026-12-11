@@ -17,6 +17,7 @@ class ExamApp {
     constructor() {
         this.questions = {};
         this.currentStudent = null;
+        this.exam = null;
         this.init();
     }
 
@@ -27,10 +28,30 @@ class ExamApp {
             try {
                 this.currentStudent = JSON.parse(saved);
                 this.enterExamMode();
-                this.loadQuestions().then(() => this.renderQuestions());
+                this.loadActiveExam()
+                    .then(() => this.loadQuestions())
+                    .then(() => this.renderQuestions());
             } catch (e) {
                 sessionStorage.removeItem(SESSION_KEY);
             }
+        }
+    }
+
+    async loadActiveExam() {
+        try {
+            const response = await fetch(`${API_URL}/exam/active`, { headers: this.authHeaders() });
+            if (!response.ok) {
+                const banner = document.getElementById('examBanner');
+                banner.style.display = 'block';
+                banner.textContent = 'No hay examen activo en este momento.';
+                return;
+            }
+            this.exam = await response.json();
+            const banner = document.getElementById('examBanner');
+            banner.style.display = 'block';
+            banner.textContent = `Examen: ${this.exam.title}`;
+        } catch (error) {
+            console.error('Error cargando examen activo:', error);
         }
     }
 
@@ -70,6 +91,7 @@ class ExamApp {
             this.currentStudent = { student_id: data.student_id, name: data.name, token: token };
             sessionStorage.setItem(SESSION_KEY, JSON.stringify(this.currentStudent));
             this.enterExamMode();
+            await this.loadActiveExam();
             await this.loadQuestions();
             this.renderQuestions();
         } catch (error) {
@@ -96,7 +118,8 @@ class ExamApp {
         try {
             const response = await fetch(`${API_URL}/questions`, { headers: this.authHeaders() });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            this.questions = await response.json();
+            const data = await response.json();
+            this.questions = data.questions || {};
         } catch (error) {
             console.error('Error al cargar las preguntas:', error);
             alert('No se pudieron cargar las preguntas.');

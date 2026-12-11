@@ -23,6 +23,43 @@
 
         <main id="dashboard" style="display: none;">
             <section class="section">
+                <h2>Exámenes</h2>
+                <div class="admin-add">
+                    <select id="examSelect"></select>
+                    <button id="refreshExamsBtn" class="btn secondary">Actualizar</button>
+                </div>
+                <div class="admin-add">
+                    <input type="text" id="newExamTitle" placeholder="Título del nuevo examen">
+                    <input type="datetime-local" id="newExamOpens" title="Apertura (opcional)">
+                    <input type="datetime-local" id="newExamCloses" title="Cierre (opcional)">
+                    <button id="addExamBtn" class="btn primary">Crear examen</button>
+                </div>
+                <div id="examControls"></div>
+            </section>
+
+            <section class="section">
+                <h2>Preguntas del examen</h2>
+                <div id="questionsTable"></div>
+                <h3 style="margin-top:20px;">Agregar pregunta</h3>
+                <div class="admin-add" style="flex-wrap: wrap;">
+                    <select id="newQSection">
+                        <option value="theoretical">Teórica</option>
+                        <option value="problem_solving">Resolución de problemas</option>
+                        <option value="programming">Programación</option>
+                    </select>
+                    <select id="newQType">
+                        <option value="text">Texto</option>
+                        <option value="code">Código</option>
+                    </select>
+                    <input type="number" id="newQPoints" placeholder="Puntos" min="1" step="1" style="width:90px">
+                    <input type="text" id="newQId" placeholder="ID (opcional)">
+                </div>
+                <textarea id="newQText" placeholder="Texto de la pregunta" style="width:100%;min-height:70px"></textarea>
+                <input type="text" id="newQKey" placeholder="Palabras clave separadas por coma (opcional)" style="width:100%;margin-top:8px">
+                <button id="addQuestionBtn" class="btn primary" style="margin-top:10px;">Agregar pregunta</button>
+            </section>
+
+            <section class="section">
                 <h2>Agregar estudiante</h2>
                 <div class="admin-add">
                     <input type="text" id="newStudentName" placeholder="Nombre completo del estudiante">
@@ -44,7 +81,6 @@
         </main>
     </div>
     <script>
-        // same-origin en producción; en dev local apunta a Flask :5000
         const _isLocalDev = location.protocol === 'file:' ||
             (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '5000');
         window.API_URL = window.API_URL || (_isLocalDev ? 'http://127.0.0.1:5000' : '');
