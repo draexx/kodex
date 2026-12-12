@@ -32,6 +32,7 @@
             <input type="password" id="adminToken" placeholder="Pega tu token docente" autocomplete="off" spellcheck="false">
             <p class="field-help">El acceso limita la información al alcance asignado.</p>
             <button id="loginBtn" type="button" class="btn primary btn-full">Ingresar al panel</button>
+            <div class="form-status" id="adminLoginStatus" role="status" aria-live="polite"></div>
         </form>
     </section>
 </main>
@@ -58,9 +59,49 @@
 
     <div class="admin-content">
         <div id="dashboard" role="main" tabindex="-1" style="display: none;">
+            <header class="dashboard-header">
+                <div>
+                    <p class="eyebrow">Espacio docente</p>
+                    <h1 id="dashboardTitle">Resumen de materia</h1>
+                    <p id="dashboardContext">Selecciona una materia para comenzar.</p>
+                </div>
+                <div class="dashboard-session">
+                    <span class="status-dot"></span>
+                    <span id="dashboardRole">Sesión docente</span>
+                </div>
+            </header>
+
+            <section class="metric-grid" aria-label="Resumen de la materia y evaluación">
+                <article class="metric-card">
+                    <span class="metric-label">Materias</span>
+                    <strong id="metricSubjects">—</strong>
+                    <span class="metric-detail">en tu alcance</span>
+                </article>
+                <article class="metric-card">
+                    <span class="metric-label">Estudiantes</span>
+                    <strong id="metricStudents">—</strong>
+                    <span class="metric-detail">matriculados</span>
+                </article>
+                <article class="metric-card">
+                    <span class="metric-label">Evaluaciones</span>
+                    <strong id="metricExams">—</strong>
+                    <span class="metric-detail">en la materia</span>
+                </article>
+                <article class="metric-card metric-card-accent">
+                    <span class="metric-label">Pendientes</span>
+                    <strong id="metricPending">—</strong>
+                    <span class="metric-detail">requieren revisión</span>
+                </article>
+            </section>
+
             <section class="section admin-section" data-panel="materias">
-                <h2>Resumen de materia</h2>
-                <div class="admin-add">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Configuración</p>
+                        <h2>Materia activa</h2>
+                    </div>
+                </div>
+                <div class="admin-add context-toolbar">
                     <label class="sr-only" for="subjectSelect">Materia activa</label>
                     <select id="subjectSelect"></select>
                     <button id="refreshSubjectsBtn" class="btn secondary">Actualizar</button>
@@ -81,7 +122,12 @@
             </section>
 
             <section class="section admin-section" data-panel="docentes">
-                <h2>Docentes</h2>
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Administración</p>
+                        <h2>Docentes</h2>
+                    </div>
+                </div>
                 <div id="teachersTable"></div>
                 <div class="admin-add">
                     <label class="sr-only" for="newTeacherName">Nombre del docente</label>
@@ -92,7 +138,12 @@
             </section>
 
             <section class="section admin-section" data-panel="examenes">
-                <h2>Evaluaciones</h2>
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Planificación</p>
+                        <h2>Evaluaciones</h2>
+                    </div>
+                </div>
                 <div id="examContext" class="exam-context"></div>
                 <div id="examList"></div>
                 <div class="admin-add">
@@ -108,7 +159,12 @@
             </section>
 
             <section class="section admin-section" data-panel="preguntas">
-                <h2>Preguntas de la evaluación</h2>
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Contenido</p>
+                        <h2>Preguntas de la evaluación</h2>
+                    </div>
+                </div>
                 <div id="questionsContext" class="exam-context"></div>
                 <div id="questionsTable"></div>
                 <h3>Agregar pregunta</h3>
@@ -137,7 +193,12 @@
             </section>
 
             <section class="section admin-section" data-panel="estudiantes">
-                <h2>Estudiantes</h2>
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Seguimiento</p>
+                        <h2>Estudiantes</h2>
+                    </div>
+                </div>
                 <div class="admin-add">
                     <label class="sr-only" for="newStudentName">Nombre completo</label>
                     <input type="text" id="newStudentName" placeholder="Nombre completo del estudiante">

@@ -76,7 +76,11 @@ class AdminApp {
 
     async login() {
         const token = document.getElementById('adminToken').value.trim();
-        if (!token) return;
+        if (!token) {
+            this.setLoginStatus('Ingresa tu token docente.', 'error');
+            document.getElementById('adminToken').focus();
+            return;
+        }
         const btn = document.getElementById('loginBtn');
         btn.disabled = true;
         btn.textContent = 'Verificando...';
@@ -89,11 +93,21 @@ class AdminApp {
             this.enterDashboard();
             await this.bootstrap();
         } catch (error) {
-            alert(`Error de acceso: ${error.message}`);
+            this.setLoginStatus(error.message, 'error');
         } finally {
             btn.disabled = false;
-            btn.textContent = 'Ingresar';
+            btn.textContent = 'Ingresar al panel';
         }
+    }
+
+    setLoginStatus(message, type = 'info') {
+        const status = document.getElementById('adminLoginStatus');
+        status.textContent = message;
+        status.dataset.type = type;
+    }
+
+    notify(message, type = 'info') {
+        window.KodexUI.notify(message, type);
     }
 
     enterDashboard() {
@@ -129,6 +143,8 @@ class AdminApp {
         }
         document.getElementById('adminLabel').textContent =
             this.isAdmin ? 'Administrador' : 'Docente';
+        document.getElementById('dashboardRole').textContent =
+            this.isAdmin ? 'Sesión administrativa' : 'Sesión docente';
         document.getElementById('navDocentes').style.display =
             this.isAdmin ? '' : 'none';
         document.getElementById('newSubjectTeacher').style.display =
@@ -159,8 +175,9 @@ class AdminApp {
             this.renderSubjectInfo();
             await this.loadSubjectStudents();
             await this.loadExams();
+            this.updateMetrics();
         } catch (error) {
-            alert(`Error cargando materias: ${error.message}`);
+            this.notify(`Error cargando materias: ${error.message}`, 'error');
         }
     }
 
@@ -212,20 +229,26 @@ class AdminApp {
                 s.qr_template = tplInput.value.trim() || null;
                 tplInput.style.borderColor = 'var(--ok,#3fb950)';
                 setTimeout(() => tplInput.style.borderColor = '', 1200);
+                this.notify('Plantilla QR actualizada.', 'success');
             } catch (error) {
-                alert(`Error: ${error.message}`);
+                this.notify(`Error: ${error.message}`, 'error');
             }
         });
         const del = document.getElementById('deleteSubjectBtn');
         if (del) {
             del.addEventListener('click', async () => {
-                if (!confirm(`¿Eliminar la materia "${s.name}" con todos sus exámenes y respuestas?`)) return;
+                const confirmed = await window.KodexUI.confirm(
+                    `¿Eliminar la materia "${s.name}" con todos sus exámenes y respuestas?`,
+                    'Eliminar materia'
+                );
+                if (!confirmed) return;
                 try {
                     await this.api(`/admin/subjects/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
                     this.currentSubjectId = null;
                     await this.loadSubjects();
+                    this.notify('Materia eliminada.', 'success');
                 } catch (error) {
-                    alert(`Error: ${error.message}`);
+                    this.notify(`Error: ${error.message}`, 'error');
                 }
             });
         }
@@ -267,7 +290,7 @@ class AdminApp {
                         await this.loadSubjectStudents();
                         await this.loadSubjects();
                     } catch (error) {
-                        alert(`Error: ${error.message}`);
+                        this.notify(`Error: ${error.message}`, 'error');
                     }
                 });
             });
@@ -288,7 +311,10 @@ class AdminApp {
             addBtn.className = 'btn secondary';
             addBtn.textContent = 'Matricular';
             addBtn.addEventListener('click', async () => {
-                if (!sel.value) { alert('No hay estudiantes disponibles'); return; }
+                if (!sel.value) {
+                    this.notify('No hay estudiantes disponibles.', 'error');
+                    return;
+                }
                 try {
                     await this.api(`/admin/subjects/${encodeURIComponent(s.id)}/students`, {
                         method: 'POST',
@@ -296,8 +322,9 @@ class AdminApp {
                     });
                     await this.loadSubjectStudents();
                     await this.loadSubjects();
+                    this.notify('Estudiante matriculado.', 'success');
                 } catch (error) {
-                    alert(`Error: ${error.message}`);
+                    this.notify(`Error: ${error.message}`, 'error');
                 }
             });
             addRow.appendChild(sel);
@@ -337,6 +364,7 @@ class AdminApp {
                     const errs = (res.errors || []).length;
                     msg.textContent = `${res.imported || 0} importados` +
                         (errs ? `, ${errs} con error` : '');
+                    this.notify(msg.textContent, errs ? 'info' : 'success');
                     if (errs) console.warn('Errores de importación:', res.errors);
                     imp.querySelector('#importStudentsText').value = '';
                     await this.loadSubjectStudents();
@@ -344,7 +372,7 @@ class AdminApp {
                     await this.loadStudents();
                 } catch (error) {
                     msg.textContent = '';
-                    alert(`Error: ${error.message}`);
+                    this.notify(`Error: ${error.message}`, 'error');
                 }
             });
         } catch (error) {
@@ -365,7 +393,7 @@ class AdminApp {
             const blob = await response.blob();
             window.open(URL.createObjectURL(blob), '_blank');
         } catch (error) {
-            alert(`Error generando QR: ${error.message}`);
+            this.notify(`Error generando QR: ${error.message}`, 'error');
         }
     }
 
@@ -385,13 +413,16 @@ class AdminApp {
             a.click();
             URL.revokeObjectURL(a.href);
         } catch (error) {
-            alert(`Error descargando credenciales: ${error.message}`);
+            this.notify(`Error descargando credenciales: ${error.message}`, 'error');
         }
     }
 
     async addSubject() {
         const name = document.getElementById('newSubjectName').value.trim();
-        if (!name) { alert('Escribe el nombre de la materia'); return; }
+        if (!name) {
+            this.notify('Escribe el nombre de la materia.', 'error');
+            return;
+        }
         const teacherSel = document.getElementById('newSubjectTeacher');
         const body = {
             name,
@@ -409,8 +440,9 @@ class AdminApp {
             document.getElementById('newSubjectQr').value = '';
             this.currentSubjectId = subject.id;
             await this.loadSubjects();
+            this.notify('Materia creada.', 'success');
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            this.notify(`Error: ${error.message}`, 'error');
         }
     }
 
@@ -445,20 +477,24 @@ class AdminApp {
             box.querySelectorAll('[data-token]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     navigator.clipboard.writeText(btn.dataset.token);
-                    btn.textContent = 'copiado';
-                    setTimeout(() => btn.textContent = 'copiar', 1500);
+                    this.notify('Token copiado.', 'success');
                 });
             });
             box.querySelectorAll('[data-del-t]').forEach(btn => {
                 btn.addEventListener('click', async () => {
-                    if (!confirm(`¿Eliminar al docente ${btn.dataset.name}? Sus materias quedarán sin docente.`)) return;
+                    const confirmed = await window.KodexUI.confirm(
+                        `¿Eliminar al docente ${btn.dataset.name}? Sus materias quedarán sin docente.`,
+                        'Eliminar docente'
+                    );
+                    if (!confirmed) return;
                     try {
                         await this.api(`/admin/teachers/${encodeURIComponent(btn.dataset.delT)}`, { method: 'DELETE' });
                         await this.loadTeachers();
                         await this.loadTeacherOptions();
                         await this.loadSubjects();
+                        this.notify('Docente eliminado.', 'success');
                     } catch (error) {
-                        alert(`Error: ${error.message}`);
+                        this.notify(`Error: ${error.message}`, 'error');
                     }
                 });
             });
@@ -488,7 +524,10 @@ class AdminApp {
 
     async addTeacher() {
         const name = document.getElementById('newTeacherName').value.trim();
-        if (!name) { alert('Escribe el nombre del docente'); return; }
+        if (!name) {
+            this.notify('Escribe el nombre del docente.', 'error');
+            return;
+        }
         try {
             const teacher = await this.api('/admin/teachers', {
                 method: 'POST',
@@ -504,11 +543,12 @@ class AdminApp {
             document.getElementById('copyNewTeacherToken').addEventListener('click', (e) => {
                 navigator.clipboard.writeText(teacher.token);
                 e.target.textContent = 'copiado';
+                this.notify('Token copiado.', 'success');
             });
             await this.loadTeachers();
             await this.loadTeacherOptions();
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            this.notify(`Error: ${error.message}`, 'error');
         }
     }
 
@@ -523,7 +563,7 @@ class AdminApp {
                     .filter(e => e.subject_id === this.currentSubjectId)
                     .forEach(e => { this.exams[e.id] = e; });
             } catch (error) {
-                alert(`Error cargando exámenes: ${error.message}`);
+                this.notify(`Error cargando exámenes: ${error.message}`, 'error');
             }
         }
         if (!this.currentExamId || !this.exams[this.currentExamId]) {
@@ -536,6 +576,7 @@ class AdminApp {
         this.renderExamControls();
         this.renderQuestionsContext();
         this.refreshAll();
+        this.updateMetrics();
     }
 
     currentSubjectName() {
@@ -617,8 +658,9 @@ class AdminApp {
                         body: JSON.stringify({ status: btn.dataset.setStatus })
                     });
                     await this.loadExams();
+                    this.notify('Estado de la evaluación actualizado.', 'success');
                 } catch (error) {
-                    alert(`Error: ${error.message}`);
+                    this.notify(`Error: ${error.message}`, 'error');
                 }
             });
         });
@@ -626,8 +668,14 @@ class AdminApp {
 
     async addExam() {
         const title = document.getElementById('newExamTitle').value.trim();
-        if (!title) { alert('Escribe el título del examen'); return; }
-        if (!this.currentSubjectId) { alert('Selecciona una materia primero'); return; }
+        if (!title) {
+            this.notify('Escribe el título de la evaluación.', 'error');
+            return;
+        }
+        if (!this.currentSubjectId) {
+            this.notify('Selecciona una materia primero.', 'error');
+            return;
+        }
         const toEpoch = (id) => {
             const v = document.getElementById(id).value;
             return v ? new Date(v).getTime() / 1000 : null;
@@ -645,8 +693,9 @@ class AdminApp {
             document.getElementById('newExamTitle').value = '';
             this.currentExamId = exam.id;
             await this.loadExams();
+            this.notify('Evaluación creada.', 'success');
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            this.notify(`Error: ${error.message}`, 'error');
         }
     }
 
@@ -697,13 +746,18 @@ class AdminApp {
         container.appendChild(table);
         container.querySelectorAll('[data-del-q]').forEach(btn => {
             btn.addEventListener('click', async () => {
-                if (!confirm('¿Eliminar esta pregunta y las respuestas asociadas?')) return;
+            const confirmed = await window.KodexUI.confirm(
+                '¿Eliminar esta pregunta y las respuestas asociadas?',
+                'Eliminar pregunta'
+            );
+            if (!confirmed) return;
                 try {
                     await this.api(`/admin/questions/${encodeURIComponent(btn.dataset.delQ)}`, { method: 'DELETE' });
                     await this.loadQuestions();
                     await this.loadOverview();
+                this.notify('Pregunta eliminada.', 'success');
                 } catch (error) {
-                    alert(`Error: ${error.message}`);
+                this.notify(`Error: ${error.message}`, 'error');
                 }
             });
         });
@@ -712,8 +766,14 @@ class AdminApp {
     async addQuestion() {
         const question = document.getElementById('newQText').value.trim();
         const points = parseFloat(document.getElementById('newQPoints').value);
-        if (!question) { alert('Escribe el texto de la pregunta'); return; }
-        if (!points || points <= 0) { alert('Ingresa puntos válidos'); return; }
+        if (!question) {
+            this.notify('Escribe el texto de la pregunta.', 'error');
+            return;
+        }
+        if (!points || points <= 0) {
+            this.notify('Ingresa puntos válidos.', 'error');
+            return;
+        }
         const keyRaw = document.getElementById('newQKey').value.trim();
         const answer_key = keyRaw ? keyRaw.split(',').map(k => k.trim()).filter(Boolean) : null;
         const qid = document.getElementById('newQId').value.trim();
@@ -734,8 +794,9 @@ class AdminApp {
             document.getElementById('newQId').value = '';
             await this.loadQuestions();
             await this.loadOverview();
+            this.notify('Pregunta agregada.', 'success');
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            this.notify(`Error: ${error.message}`, 'error');
         }
     }
 
@@ -757,9 +818,10 @@ class AdminApp {
         try {
             const data = await this.api(`/admin/overview?exam=${encodeURIComponent(this.currentExamId)}`);
             this.renderStudents(data.students || []);
+            this.updateMetrics(data.students || []);
         } catch (error) {
             console.error('Error cargando overview:', error);
-            alert(`Error: ${error.message}`);
+            this.notify(`Error: ${error.message}`, 'error');
         }
     }
 
@@ -799,8 +861,7 @@ class AdminApp {
         container.querySelectorAll('[data-token]').forEach(btn => {
             btn.addEventListener('click', () => {
                 navigator.clipboard.writeText(btn.dataset.token);
-                btn.textContent = 'copiado';
-                setTimeout(() => btn.textContent = 'copiar', 1500);
+                this.notify('Token copiado.', 'success');
             });
         });
         container.querySelectorAll('[data-detail]').forEach(btn => {
@@ -818,7 +879,10 @@ class AdminApp {
     async addStudent() {
         const input = document.getElementById('newStudentName');
         const name = input.value.trim();
-        if (!name) { alert('Escribe el nombre del estudiante'); return; }
+        if (!name) {
+            this.notify('Escribe el nombre del estudiante.', 'error');
+            return;
+        }
         const val = (id) => document.getElementById(id).value.trim() || null;
         try {
             const student = await this.api('/admin/students', {
@@ -843,23 +907,30 @@ class AdminApp {
             document.getElementById('copyNewToken').addEventListener('click', (e) => {
                 navigator.clipboard.writeText(student.token);
                 e.target.textContent = 'copiado';
+                this.notify('Token copiado.', 'success');
             });
             await this.loadOverview();
             await this.loadSubjectStudents();
+            this.notify('Estudiante creado.', 'success');
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            this.notify(`Error: ${error.message}`, 'error');
         }
     }
 
     async deleteStudent(id, name) {
-        if (!confirm(`¿Eliminar a ${name} y todas sus respuestas?`)) return;
+        const confirmed = await window.KodexUI.confirm(
+            `¿Eliminar a ${name} y todas sus respuestas?`,
+            'Eliminar estudiante'
+        );
+        if (!confirmed) return;
         try {
             await this.api(`/admin/students/${encodeURIComponent(id)}`, { method: 'DELETE' });
             delete this.allStudents[id];
             await this.loadOverview();
             await this.loadSubjectStudents();
+            this.notify('Estudiante eliminado.', 'success');
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            this.notify(`Error: ${error.message}`, 'error');
         }
     }
 
@@ -899,7 +970,10 @@ class AdminApp {
                     btn.addEventListener('click', async () => {
                         const input = content.querySelector(`[data-grade-qid="${btn.dataset.saveGrade}"]`);
                         const score = parseFloat(input.value);
-                        if (isNaN(score)) { alert('Ingresa un número válido'); return; }
+                        if (isNaN(score)) {
+                            this.notify('Ingresa un número válido.', 'error');
+                            return;
+                        }
                         try {
                             await this.api('/admin/grade', {
                                 method: 'POST',
@@ -912,8 +986,9 @@ class AdminApp {
                             });
                             await this.showDetail(data.id);
                             await this.loadOverview();
+                            this.notify('Calificación guardada.', 'success');
                         } catch (error) {
-                            alert(`Error: ${error.message}`);
+                            this.notify(`Error: ${error.message}`, 'error');
                         }
                     });
                 });
@@ -921,8 +996,26 @@ class AdminApp {
             section.style.display = 'block';
             section.scrollIntoView({ behavior: 'smooth' });
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            this.notify(`Error: ${error.message}`, 'error');
         }
+    }
+
+    updateMetrics(students = null) {
+        const subject = this.subjects[this.currentSubjectId];
+        document.getElementById('metricSubjects').textContent = Object.keys(this.subjects).length;
+        document.getElementById('metricStudents').textContent = subject
+            ? (subject.students || []).length
+            : 0;
+        document.getElementById('metricExams').textContent = Object.keys(this.exams).length;
+        const overview = students || [];
+        document.getElementById('metricPending').textContent =
+            overview.reduce((total, student) => total + Number(student.pending || 0), 0);
+        document.getElementById('dashboardTitle').textContent =
+            subject ? subject.name : 'Resumen de materia';
+        const exam = this.exams[this.currentExamId];
+        document.getElementById('dashboardContext').textContent = exam
+            ? `${exam.title} · estado ${exam.status}`
+            : 'Selecciona una materia o crea una evaluación.';
     }
 }
 
