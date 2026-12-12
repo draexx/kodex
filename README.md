@@ -113,7 +113,7 @@ Headers: `X-Auth-Token` (token del estudiante), `X-Admin-Token` (profesor).
   `Nombre completo, email`, o solo `Nombre`) — crea y matricula en la materia
 - **Credenciales QR**: descarga un ZIP con un PNG por alumno. Cada QR
   codifica `{base}/exam?token=...` — el alumno escanea y entra logueado.
-  La etiqueta/archivo sigue la **plantilla QR** de la materia
+  La etiqueta/archivo sigue el **formato de nombre QR** de la materia
   (`qr_template`, configurable por materia): variables `{subject}`
   `{last}` `{first}` `{name}` `{email}` `{index}` (ej. `{subject}_{last}_{first}`,
   `KX-{index:02d}`). Sin plantilla → `{subject}_{last}_{first}`,

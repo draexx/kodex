@@ -397,33 +397,6 @@ code {
     font-style: italic;
 }
 
-.enroll-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 10px;
-}
-
-.enroll-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: rgba(56, 189, 248, 0.08);
-    border: 1px solid var(--border-bright);
-    border-radius: 14px;
-    padding: 4px 12px;
-    font-size: 13px;
-}
-
-.enroll-chip button {
-    border: none;
-    background: none;
-    cursor: pointer;
-    font-size: 15px;
-    color: var(--danger);
-    padding: 0 2px;
-}
-
 /* Portal de entrada */
 .portal-body {
     min-height: 100vh;
@@ -673,13 +646,6 @@ code {
 
 .admin-section.active {
     display: block;
-}
-
-/* Chips de matrícula con botón QR */
-.enroll-chip .btn-qr {
-    margin-left: 6px;
-    padding: 0 6px;
-    font-size: 11px;
 }
 
 @media (max-width: 760px) {
@@ -1697,18 +1663,6 @@ a:focus-visible {
     padding-top: 8px;
 }
 
-.enroll-list {
-    padding: 14px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-input);
-}
-
-.enroll-chip {
-    border-radius: 5px;
-    background: var(--bg-panel);
-}
-
 #examList .exam-row {
     position: relative;
     display: grid;
@@ -1854,5 +1808,105 @@ a:focus-visible {
 @media (max-width: 440px) {
     .metric-grid {
         grid-template-columns: 1fr;
+    }
+}
+
+.qr-format-panel {
+    margin: 18px 0;
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-input);
+}
+
+.qr-format-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    margin-bottom: 14px;
+}
+
+.qr-format-heading label {
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.qr-format-heading p {
+    margin-top: 3px;
+    color: var(--text-mute);
+    font-size: 12px;
+}
+
+.qr-format-panel > input {
+    width: 100%;
+    min-height: 44px;
+    font-family: var(--font-mono);
+}
+
+.qr-format-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 12px;
+    color: var(--text-mute);
+    font-size: 11px;
+}
+
+.qr-format-meta code {
+    padding: 1px 5px;
+    font-size: 10px;
+}
+
+.qr-format-preview {
+    color: var(--text-dim);
+    white-space: nowrap;
+}
+
+.qr-format-preview strong {
+    color: var(--primary);
+    font-family: var(--font-mono);
+    font-weight: 500;
+}
+
+.enrollment-table-wrap {
+    margin: 12px 0 18px;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.enrollment-table-wrap .grade-table {
+    margin: 0;
+    min-width: 620px;
+}
+
+.enrollment-table td,
+.enrollment-table th {
+    padding: 12px 14px;
+}
+
+.table-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+@media (max-width: 760px) {
+    .qr-format-heading,
+    .qr-format-meta {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .qr-format-heading .btn {
+        width: 100%;
+    }
+
+    .qr-format-preview {
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 }

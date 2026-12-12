@@ -45,11 +45,16 @@ class AdminApp {
             btn.addEventListener('click', () => this.showSection(btn.dataset.section));
         });
         document.getElementById('subjectSelect').addEventListener('change', (e) => {
-            this.currentSubjectId = e.target.value;
-            this.currentExamId = null;
-            this.loadSubjects();  // recarga info + matrícula + exámenes + preguntas
+            this.switchSubject(e.target.value);
         });
-        document.getElementById('refreshSubjectsBtn').addEventListener('click', () => this.bootstrap());
+        document.getElementById('refreshSubjectsBtn').addEventListener('click', async () => {
+            const button = document.getElementById('refreshSubjectsBtn');
+            button.disabled = true;
+            button.textContent = 'Actualizando…';
+            await this.bootstrap();
+            button.disabled = false;
+            button.textContent = 'Recargar datos';
+        });
         document.getElementById('addSubjectBtn').addEventListener('click', () => this.addSubject());
         document.getElementById('addExamBtn').addEventListener('click', () => this.addExam());
         document.getElementById('addStudentBtn').addEventListener('click', () => this.addStudent());
@@ -160,6 +165,31 @@ class AdminApp {
         }
     }
 
+    async switchSubject(subjectId) {
+        if (!subjectId || !this.subjects[subjectId]) return;
+
+        this.currentSubjectId = subjectId;
+        this.currentExamId = null;
+        document.getElementById('subjectSelect').disabled = true;
+        this.renderSubjectInfo();
+        document.getElementById('dashboardTitle').textContent = this.subjects[subjectId].name;
+        document.getElementById('dashboardContext').textContent = 'Sincronizando evaluaciones y matrícula…';
+        document.getElementById('metricSubjects').textContent = Object.keys(this.subjects).length;
+        document.getElementById('metricStudents').textContent =
+            (this.subjects[subjectId].students || []).length;
+        document.getElementById('metricExams').textContent = '…';
+        document.getElementById('metricPending').textContent = '…';
+
+        try {
+            await Promise.all([
+                this.loadSubjectStudents(),
+                this.loadExams()
+            ]);
+        } finally {
+            document.getElementById('subjectSelect').disabled = false;
+        }
+    }
+
     // ---------- Materias ----------
 
     async loadSubjects() {
@@ -211,25 +241,50 @@ class AdminApp {
         box.appendChild(div);
 
         const tplRow = document.createElement('div');
-        tplRow.className = 'admin-add';
+        tplRow.className = 'qr-format-panel';
         tplRow.innerHTML = `
-            <label style="font-size:12px;color:var(--text-dim,#8aa);">Plantilla QR:</label>
-            <input type="text" id="qrTemplateInput" style="flex:1;max-width:340px;"
-                placeholder="{subject}_{last}_{first}  · vars: {subject} {last} {first} {name} {email} {index}">
-            <button class="btn secondary" id="saveQrTemplateBtn">Guardar</button>`;
+            <div class="qr-format-heading">
+                <div>
+                    <label for="qrTemplateInput">Formato del nombre de archivos QR</label>
+                    <p>Define cómo se nombrará cada imagen y archivo del ZIP.</p>
+                </div>
+                <button class="btn secondary" id="saveQrTemplateBtn">Guardar formato</button>
+            </div>
+            <input type="text" id="qrTemplateInput"
+                placeholder="{subject}_{last}_{first}">
+            <div class="qr-format-meta">
+                <span>Variables: <code>{subject}</code> <code>{last}</code> <code>{first}</code> <code>{name}</code> <code>{email}</code> <code>{index}</code></span>
+                <span class="qr-format-preview">Vista previa: <strong id="qrFormatPreview"></strong></span>
+            </div>`;
         box.appendChild(tplRow);
         const tplInput = tplRow.querySelector('#qrTemplateInput');
-        tplInput.value = s.qr_template || '';
+        const preview = tplRow.querySelector('#qrFormatPreview');
+        tplInput.value = s.qr_template || '{subject}_{last}_{first}';
+        const updatePreview = () => {
+            const format = tplInput.value.trim() || '{subject}_{last}_{first}';
+            preview.textContent = `${format
+                .replaceAll('{subject}', s.name)
+                .replaceAll('{last}', 'Pérez')
+                .replaceAll('{first}', 'Ana')
+                .replaceAll('{name}', 'Ana Pérez')
+                .replaceAll('{email}', 'ana@ejemplo.com')
+                .replaceAll('{index:02d}', '01')
+                .replaceAll('{index}', '1')}.png`;
+        };
+        updatePreview();
+        tplInput.addEventListener('input', updatePreview);
         tplRow.querySelector('#saveQrTemplateBtn').addEventListener('click', async () => {
             try {
+                const value = tplInput.value.trim();
+                if (!value) throw new Error('Ingresa un formato válido');
                 await this.api(`/admin/subjects/${encodeURIComponent(s.id)}`, {
                     method: 'POST',
-                    body: JSON.stringify({ qr_template: tplInput.value.trim() || null })
+                    body: JSON.stringify({ qr_template: value })
                 });
-                s.qr_template = tplInput.value.trim() || null;
+                s.qr_template = value;
                 tplInput.style.borderColor = 'var(--ok,#3fb950)';
                 setTimeout(() => tplInput.style.borderColor = '', 1200);
-                this.notify('Plantilla QR actualizada.', 'success');
+                this.notify('Formato de nombre QR actualizado.', 'success');
             } catch (error) {
                 this.notify(`Error: ${error.message}`, 'error');
             }
@@ -267,15 +322,33 @@ class AdminApp {
             box.appendChild(h);
 
             const list = document.createElement('div');
-            list.className = 'enroll-list';
-            enrolled.forEach(st => {
-                const chip = document.createElement('span');
-                chip.className = 'enroll-chip';
-                chip.innerHTML = `${escapeHtml(st.name)}
-                    <button class="btn-copy btn-qr" data-qr="${escapeHtml(st.id)}" title="Ver QR">QR</button>
-                    <button class="btn-copy btn-danger" data-unenroll="${escapeHtml(st.id)}" title="Quitar">×</button>`;
-                list.appendChild(chip);
-            });
+            list.className = 'enrollment-table-wrap';
+            if (enrolled.length === 0) {
+                list.innerHTML = '<p class="empty-msg">Esta materia no tiene estudiantes matriculados.</p>';
+            } else {
+                list.innerHTML = `
+                    <table class="grade-table enrollment-table">
+                        <thead>
+                            <tr><th>Estudiante</th><th>ID</th><th>Email</th><th>Acciones</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>`;
+                const tbody = list.querySelector('tbody');
+                enrolled.forEach(st => {
+                    const row = document.createElement('tr');
+                    row.innerHTML = `
+                        <td><strong>${escapeHtml(st.name)}</strong></td>
+                        <td><code>${escapeHtml(st.id)}</code></td>
+                        <td>${escapeHtml(st.email || '—')}</td>
+                        <td class="table-actions">
+                            <button class="btn-copy btn-qr" data-qr="${escapeHtml(st.id)}"
+                                title="Ver QR de ${escapeHtml(st.name)}" aria-label="Ver QR de ${escapeHtml(st.name)}">QR</button>
+                            <button class="btn-copy btn-danger" data-unenroll="${escapeHtml(st.id)}"
+                                data-name="${escapeHtml(st.name)}" aria-label="Desmatricular a ${escapeHtml(st.name)}">Desmatricular</button>
+                        </td>`;
+                    tbody.appendChild(row);
+                });
+            }
             box.appendChild(list);
             list.querySelectorAll('[data-qr]').forEach(btn => {
                 btn.addEventListener('click', () =>
@@ -283,12 +356,18 @@ class AdminApp {
             });
             list.querySelectorAll('[data-unenroll]').forEach(btn => {
                 btn.addEventListener('click', async () => {
+                    const confirmed = await window.KodexUI.confirm(
+                        `¿Desmatricular a ${btn.dataset.name} de ${s.name}? Sus respuestas se conservarán.`,
+                        'Desmatricular'
+                    );
+                    if (!confirmed) return;
                     try {
                         await this.api(
                             `/admin/subjects/${encodeURIComponent(s.id)}/students/${encodeURIComponent(btn.dataset.unenroll)}`,
                             { method: 'DELETE' });
                         await this.loadSubjectStudents();
                         await this.loadSubjects();
+                        this.notify('Estudiante desmatriculado.', 'success');
                     } catch (error) {
                         this.notify(`Error: ${error.message}`, 'error');
                     }
