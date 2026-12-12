@@ -121,6 +121,22 @@ def admin_env(env, monkeypatch):
 
 # --- POST /auth ---
 
+@pytest.mark.parametrize('path, expected_text', [
+    ('/', 'Evaluación académica automatizada'),
+    ('/exam', 'Acceso individual'),
+    ('/admin', 'Acceso docente'),
+])
+def test_web_pages_use_kodex_templates(client, path, expected_text):
+    response = client.get(path)
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert expected_text in html
+    assert '/kodex-icon.svg' in html
+    assert '/ui.js' in html
+    assert 'pc-monogram.svg' not in html
+    assert 'Desarrollado por Pedro Carranza' in html or path == '/admin'
+
+
 def test_auth_valid_token(client):
     response = client.post('/auth', json={'token': 'tok-ana'})
     assert response.status_code == 200

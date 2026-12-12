@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#07151d">
+    <meta name="description" content="{% block description %}KODEX — Herramientas de evaluación académica.{% endblock %}">
+    <link rel="icon" type="image/svg+xml" href="/kodex-icon.svg">
+    <title>{% block title %}KODEX{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/styles.css">
+    {% block head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+    <a class="skip-link" href="#main-content">Ir al contenido</a>
+    <div class="app-shell">
+        {% block content %}{% endblock %}
+    </div>
+    <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+    <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle">
+        <form method="dialog">
+            <p class="eyebrow">Confirmación</p>
+            <h2 id="confirmTitle">Confirmar acción</h2>
+            <p id="confirmMessage"></p>
+            <div class="confirm-actions">
+                <button class="btn secondary" value="cancel">Cancelar</button>
+                <button class="btn primary" value="confirm" id="confirmAction">Continuar</button>
+            </div>
+        </form>
+    </dialog>
+    <script src="/ui.js"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

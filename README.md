@@ -172,14 +172,19 @@ kodex/               # Paquete principal
 ├── api.py           # Blueprint: auth, materias, exámenes, preguntas,
 │                    #   matrícula, docentes, calificaciones, panel admin
 └── storage.py       # Capa de almacenamiento JSON / PostgreSQL (schema v3)
-web/                 # Frontend estático (servido por Flask en producción)
-├── index.html       # Examen del estudiante
-├── app.js
-├── admin.html       # Panel del profesor
-├── admin.js
-└── styles.css
+templates/           # Interfaz Jinja renderizada por Flask
+├── base.html        # Layout, metadatos, fuentes y estructura común
+├── portal.html      # Entrada por perfil
+├── exam.html        # Espacio del estudiante
+└── admin.html       # Panel del profesor
+web/                 # Recursos estáticos compartidos
+├── app.js           # Comportamiento del estudiante
+├── admin.js         # Comportamiento del panel docente
+├── ui.js            # Notificaciones y diálogos compartidos
+├── kodex-icon.svg   # Favicon e identidad del producto
+└── styles.css       # Tokens visuales y estilos responsive
 tests/
-└── test_api.py      # Tests pytest (61 tests, storage JSON aislado)
+└── test_api.py      # API y smoke tests UI, storage JSON aislado
 data/                # JSON de runtime (gitignored)
 ├── teachers.json    # Docentes y sus tokens
 ├── subjects.json    # Materias + matrícula

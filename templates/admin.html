@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+
+{% block title %}KODEX — Panel docente{% endblock %}
+{% block description %}Panel docente de KODEX para gestionar evaluaciones académicas.{% endblock %}
+{% block body_class %}admin-body{% endblock %}
+
+{% block content %}
+<header class="compact-header admin-brand-header">
+    <a class="product-brand" href="/" aria-label="KODEX, volver al inicio">
+        <span class="brand-mark" aria-hidden="true">K</span>
+        <span class="brand-wordmark">KODEX</span>
+    </a>
+    <span class="compact-context">Panel docente</span>
+</header>
+
+<main id="main-content" class="admin-entry">
+    <section class="auth-stage admin-auth-stage" id="loginBox" aria-labelledby="admin-login-title">
+        <div class="auth-copy">
+            <p class="eyebrow">Acceso restringido</p>
+            <h1 id="admin-login-title">Organiza la evaluación.<br><span>Acompaña el proceso.</span></h1>
+            <p>Administra materias, evaluaciones, preguntas y resultados desde un solo espacio.</p>
+        </div>
+        <form class="auth-card" onsubmit="return false;">
+            <div class="auth-card-heading">
+                <span class="step-index">02</span>
+                <div>
+                    <h2>Acceso docente</h2>
+                    <p>Usa tu token de docente o administrador.</p>
+                </div>
+            </div>
+            <label for="adminToken">Token docente</label>
+            <input type="password" id="adminToken" placeholder="Pega tu token docente" autocomplete="off" spellcheck="false">
+            <p class="field-help">El acceso limita la información al alcance asignado.</p>
+            <button id="loginBtn" type="button" class="btn primary btn-full">Ingresar al panel</button>
+        </form>
+    </section>
+</main>
+
+<div class="admin-layout" id="adminWorkspace" style="display:none;">
+    <aside class="sidebar" id="sidebar" style="display:none;">
+        <div class="sidebar-brand">
+            <span class="brand-mark brand-mark-small" aria-hidden="true">K</span>
+            <span>KODEX</span>
+        </div>
+        <nav class="sidebar-nav" aria-label="Secciones del panel">
+            <button class="nav-item active" data-section="materias">Resumen</button>
+            <button class="nav-item" data-section="docentes" id="navDocentes" style="display:none;">Docentes</button>
+            <button class="nav-item" data-section="examenes">Evaluaciones</button>
+            <button class="nav-item" data-section="preguntas">Preguntas</button>
+            <button class="nav-item" data-section="estudiantes">Estudiantes</button>
+        </nav>
+        <div class="sidebar-footer">
+            <span id="adminLabel">Administrador</span>
+            <a href="/exam" class="btn secondary">Vista estudiante</a>
+            <button id="logoutBtn" class="btn secondary">Cerrar sesión</button>
+        </div>
+    </aside>
+
+    <div class="admin-content">
+        <div id="dashboard" role="main" tabindex="-1" style="display: none;">
+            <section class="section admin-section" data-panel="materias">
+                <h2>Resumen de materia</h2>
+                <div class="admin-add">
+                    <label class="sr-only" for="subjectSelect">Materia activa</label>
+                    <select id="subjectSelect"></select>
+                    <button id="refreshSubjectsBtn" class="btn secondary">Actualizar</button>
+                </div>
+                <div class="admin-add">
+                    <label class="sr-only" for="newSubjectName">Nombre de la materia</label>
+                    <input type="text" id="newSubjectName" placeholder="Nombre de la materia">
+                    <label class="sr-only" for="newSubjectDesc">Descripción</label>
+                    <input type="text" id="newSubjectDesc" placeholder="Descripción (opcional)">
+                    <label class="sr-only" for="newSubjectQr">Plantilla QR</label>
+                    <input type="text" id="newSubjectQr" placeholder="Plantilla QR (opcional)">
+                    <label class="sr-only" for="newSubjectTeacher">Docente</label>
+                    <select id="newSubjectTeacher" style="display:none;"></select>
+                    <button id="addSubjectBtn" class="btn primary">Crear materia</button>
+                </div>
+                <div id="subjectInfo"></div>
+                <div id="subjectStudents"></div>
+            </section>
+
+            <section class="section admin-section" data-panel="docentes">
+                <h2>Docentes</h2>
+                <div id="teachersTable"></div>
+                <div class="admin-add">
+                    <label class="sr-only" for="newTeacherName">Nombre del docente</label>
+                    <input type="text" id="newTeacherName" placeholder="Nombre del docente">
+                    <button id="addTeacherBtn" class="btn primary">Agregar docente</button>
+                </div>
+                <div id="newTeacherToken" class="token-box"></div>
+            </section>
+
+            <section class="section admin-section" data-panel="examenes">
+                <h2>Evaluaciones</h2>
+                <div id="examContext" class="exam-context"></div>
+                <div id="examList"></div>
+                <div class="admin-add">
+                    <label class="sr-only" for="newExamTitle">Título de la evaluación</label>
+                    <input type="text" id="newExamTitle" placeholder="Título de la nueva evaluación">
+                    <label for="newExamOpens">Apertura</label>
+                    <input type="datetime-local" id="newExamOpens">
+                    <label for="newExamCloses">Cierre</label>
+                    <input type="datetime-local" id="newExamCloses">
+                    <button id="addExamBtn" class="btn primary">Crear evaluación</button>
+                </div>
+                <div id="examControls"></div>
+            </section>
+
+            <section class="section admin-section" data-panel="preguntas">
+                <h2>Preguntas de la evaluación</h2>
+                <div id="questionsContext" class="exam-context"></div>
+                <div id="questionsTable"></div>
+                <h3>Agregar pregunta</h3>
+                <div class="admin-add">
+                    <label class="sr-only" for="newQSection">Sección</label>
+                    <select id="newQSection">
+                        <option value="theoretical">Teórica</option>
+                        <option value="problem_solving">Resolución de problemas</option>
+                        <option value="programming">Programación</option>
+                    </select>
+                    <label class="sr-only" for="newQType">Tipo de pregunta</label>
+                    <select id="newQType">
+                        <option value="text">Texto</option>
+                        <option value="code">Código</option>
+                    </select>
+                    <label class="sr-only" for="newQPoints">Puntos</label>
+                    <input type="number" id="newQPoints" placeholder="Puntos" min="1" step="1">
+                    <label class="sr-only" for="newQId">Identificador</label>
+                    <input type="text" id="newQId" placeholder="ID (opcional)">
+                </div>
+                <label class="sr-only" for="newQText">Texto de la pregunta</label>
+                <textarea id="newQText" placeholder="Texto de la pregunta"></textarea>
+                <label class="sr-only" for="newQKey">Palabras clave</label>
+                <input type="text" id="newQKey" placeholder="Palabras clave separadas por coma (opcional)">
+                <button id="addQuestionBtn" class="btn primary">Agregar pregunta</button>
+            </section>
+
+            <section class="section admin-section" data-panel="estudiantes">
+                <h2>Estudiantes</h2>
+                <div class="admin-add">
+                    <label class="sr-only" for="newStudentName">Nombre completo</label>
+                    <input type="text" id="newStudentName" placeholder="Nombre completo del estudiante">
+                    <label class="sr-only" for="newStudentFirst">Nombre</label>
+                    <input type="text" id="newStudentFirst" placeholder="Nombre (opcional)">
+                    <label class="sr-only" for="newStudentLast">Apellido</label>
+                    <input type="text" id="newStudentLast" placeholder="Apellido (opcional)">
+                    <label class="sr-only" for="newStudentEmail">Email</label>
+                    <input type="email" id="newStudentEmail" placeholder="Email (opcional)">
+                    <button id="addStudentBtn" class="btn primary">Agregar</button>
+                </div>
+                <div id="newTokenBox" class="token-box" style="display: none;"></div>
+                <div id="studentsTable"></div>
+                <div id="detailSection" style="display: none;">
+                    <h3 id="detailTitle">Detalle del estudiante</h3>
+                    <div id="detailContent"></div>
+                    <button id="closeDetailBtn" class="btn secondary">Cerrar detalle</button>
+                </div>
+            </section>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const _isLocalDev = location.protocol === 'file:' ||
+        (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '5000');
+    window.API_URL = window.API_URL || (_isLocalDev ? 'http://127.0.0.1:5000' : '');
+</script>
+<script src="/admin.js"></script>
+{% endblock %}

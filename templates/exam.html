@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+
+{% block title %}KODEX — Estudiante{% endblock %}
+{% block description %}Acceso del estudiante a materias y evaluaciones KODEX.{% endblock %}
+{% block body_class %}exam-body{% endblock %}
+
+{% block content %}
+<header class="compact-header">
+    <a class="product-brand" href="/" aria-label="KODEX, volver al inicio">
+        <span class="brand-mark" aria-hidden="true">K</span>
+        <span class="brand-wordmark">KODEX</span>
+    </a>
+    <span class="compact-context">Espacio del estudiante</span>
+</header>
+
+<main id="main-content" class="exam-main">
+    <section class="auth-stage" id="loginBox" aria-labelledby="student-login-title">
+        <div class="auth-copy">
+            <p class="eyebrow">Acceso individual</p>
+            <h1 id="student-login-title">Tu evaluación<br><span>comienza aquí.</span></h1>
+            <p>Ingresa con la credencial entregada por tu docente. También puedes acceder mediante el código QR.</p>
+        </div>
+        <form class="auth-card" onsubmit="return false;">
+            <div class="auth-card-heading">
+                <span class="step-index">01</span>
+                <div>
+                    <h2>Verificar identidad</h2>
+                    <p>No necesitas crear una cuenta.</p>
+                </div>
+            </div>
+            <label for="authToken">Token de acceso</label>
+            <input type="password" id="authToken" placeholder="Pega tu token" autocomplete="off" spellcheck="false">
+            <p class="field-help">El token distingue mayúsculas y minúsculas.</p>
+            <button id="loginBtn" type="button" class="btn primary btn-full">Ingresar al espacio</button>
+            <div class="form-status" id="loginStatus" role="status" aria-live="polite"></div>
+        </form>
+    </section>
+
+    <section class="workspace-header" id="studentBar" style="display: none;" aria-label="Sesión del estudiante">
+        <div>
+            <p class="eyebrow">Sesión activa</p>
+            <strong id="studentName"></strong>
+        </div>
+        <div class="workspace-actions">
+            <button id="backBtn" class="btn secondary" style="display:none;">Mis materias</button>
+            <button id="logoutBtn" class="btn secondary">Cerrar sesión</button>
+        </div>
+    </section>
+
+    <div id="examBanner" class="exam-banner" style="display: none;" aria-live="polite"></div>
+    <section class="exam-progress" id="examProgress" style="display:none;" aria-label="Progreso de respuestas">
+        <div class="exam-progress-copy">
+            <span id="progressLabel">0 de 0 respondidas</span>
+            <span id="draftStatus" class="draft-status" role="status">Borrador guardado en este navegador</span>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+            <span id="progressBar"></span>
+        </div>
+    </section>
+    <section id="subjectsContainer" aria-live="polite"></section>
+    <section id="examView" style="display: none;" aria-label="Evaluación activa">
+        <div id="questionsContainer"></div>
+    </section>
+
+    <div class="actions" id="actionsBar" style="display: none;">
+        <button id="submitBtn" class="btn primary">Enviar respuestas</button>
+        <button id="gradeBtn" class="btn secondary" style="display: none;">Ver calificación</button>
+    </div>
+
+    <section id="gradeContainer" class="section" style="display: none;" aria-labelledby="grade-title">
+        <h2 id="grade-title">Resultado de la evaluación</h2>
+        <div id="gradeDetails"></div>
+    </section>
+</main>
+
+<footer class="product-footer">
+    <span>KODEX · Herramientas de evaluación</span>
+    <a href="https://pedrocarranza.com" rel="noopener noreferrer">Desarrollado por Pedro Carranza</a>
+</footer>
+{% endblock %}
+
+{% block scripts %}
+<script src="/app.js"></script>
+{% endblock %}

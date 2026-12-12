@@ -6,6 +6,7 @@ const _isLocalDev = location.protocol === 'file:' ||
     (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '5000');
 const API_URL = window.API_URL || (_isLocalDev ? 'http://127.0.0.1:5000' : '');
 const SESSION_KEY = 'kodex_session';
+const DRAFT_PREFIX = 'kodex_draft_';
 
 const SECTION_TITLES = {
     theoretical: 'Preguntas Teóricas',
@@ -30,6 +31,7 @@ class ExamApp {
         this.currentStudent = null;
         this.subjects = [];
         this.currentExam = null;
+        this.draftTimer = null;
         this.init();
     }
 
@@ -71,10 +73,10 @@ class ExamApp {
             this.enterExamMode();
             await this.loadSubjects();
         } catch (error) {
-            alert(`Error de acceso: ${error.message}`);
+            this.setLoginStatus(error.message, 'error');
         } finally {
             btn.disabled = false;
-            btn.textContent = 'Ingresar';
+            btn.textContent = 'Ingresar al espacio';
         }
     }
 
@@ -96,7 +98,8 @@ class ExamApp {
     async login() {
         const token = document.getElementById('authToken').value.trim();
         if (!token) {
-            alert('Ingresa tu token de acceso');
+            this.setLoginStatus('Ingresa tu token de acceso.', 'error');
+            document.getElementById('authToken').focus();
             return;
         }
         const btn = document.getElementById('loginBtn');
@@ -117,11 +120,17 @@ class ExamApp {
             this.enterExamMode();
             await this.loadSubjects();
         } catch (error) {
-            alert(`Error de acceso: ${error.message}`);
+            this.setLoginStatus(error.message, 'error');
         } finally {
             btn.disabled = false;
-            btn.textContent = 'Ingresar';
+            btn.textContent = 'Ingresar al espacio';
         }
+    }
+
+    setLoginStatus(message, type = 'info') {
+        const status = document.getElementById('loginStatus');
+        status.textContent = message;
+        status.dataset.type = type;
     }
 
     enterExamMode() {
@@ -132,6 +141,9 @@ class ExamApp {
 
     logout() {
         sessionStorage.removeItem(SESSION_KEY);
+        Object.keys(sessionStorage)
+            .filter(key => key.startsWith(DRAFT_PREFIX))
+            .forEach(key => sessionStorage.removeItem(key));
         location.reload();
     }
 
@@ -209,6 +221,7 @@ class ExamApp {
             `${subject.name} — ${exam.title}`;
         document.getElementById('subjectsContainer').style.display = 'none';
         document.getElementById('examView').style.display = 'block';
+        document.getElementById('examProgress').style.display = 'block';
         document.getElementById('actionsBar').style.display = 'flex';
         await this.loadQuestions();
         this.renderQuestions();
@@ -219,6 +232,7 @@ class ExamApp {
         this.questions = {};
         document.getElementById('examBanner').style.display = 'none';
         document.getElementById('examView').style.display = 'none';
+        document.getElementById('examProgress').style.display = 'none';
         document.getElementById('actionsBar').style.display = 'none';
         document.getElementById('gradeContainer').style.display = 'none';
         document.getElementById('subjectsContainer').style.display = 'block';
@@ -278,6 +292,7 @@ class ExamApp {
                 const textarea = document.createElement('textarea');
                 textarea.id = `answer-${question.id}`;
                 textarea.placeholder = 'Escribe tu respuesta aquí...';
+                textarea.setAttribute('aria-label', `${question.question}. Respuesta`);
 
                 card.appendChild(text);
                 card.appendChild(points);
@@ -286,14 +301,27 @@ class ExamApp {
             });
             container.appendChild(sectionDiv);
         });
+        this.restoreDraft();
+        document.querySelectorAll('#questionsContainer textarea').forEach(textarea => {
+            textarea.addEventListener('input', () => {
+                this.updateProgress();
+                this.scheduleDraftSave();
+            });
+        });
+        this.updateProgress();
     }
 
     async submitAnswers() {
         const answers = this.collectAnswers();
         if (Object.keys(answers).length === 0) {
-            alert('No hay respuestas para enviar');
+            window.KodexUI.notify('Escribe al menos una respuesta antes de enviar.', 'error');
             return;
         }
+        const confirmed = await window.KodexUI.confirm(
+            'Se enviarán las respuestas completadas. Podrás consultar el resultado después.',
+            'Enviar respuestas'
+        );
+        if (!confirmed) return;
 
         this.disableForm();
         const submitBtn = document.getElementById('submitBtn');
@@ -308,14 +336,15 @@ class ExamApp {
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
 
-            alert(data.message || 'Respuestas enviadas correctamente');
+            this.clearDraft();
+            window.KodexUI.notify(data.message || 'Respuestas enviadas correctamente.', 'success');
             submitBtn.style.display = 'none';
             document.getElementById('gradeBtn').style.display = 'inline-block';
         } catch (error) {
             console.error('Error al enviar respuestas:', error);
             this.enableForm();
             submitBtn.textContent = 'Enviar Respuestas';
-            alert(`Error al enviar las respuestas: ${error.message}`);
+            window.KodexUI.notify(`No se pudieron enviar las respuestas: ${error.message}`, 'error');
         }
     }
 
@@ -351,8 +380,62 @@ class ExamApp {
             this.displayGrade(data);
         } catch (error) {
             console.error('Error al obtener la calificación:', error);
-            alert(`Error al obtener la calificación: ${error.message}`);
+            window.KodexUI.notify(`No se pudo consultar la calificación: ${error.message}`, 'error');
         }
+    }
+
+    draftKey() {
+        if (!this.currentStudent || !this.currentExam) return null;
+        return `${DRAFT_PREFIX}${this.currentStudent.student_id}_${this.currentExam.id}`;
+    }
+
+    scheduleDraftSave() {
+        window.clearTimeout(this.draftTimer);
+        const status = document.getElementById('draftStatus');
+        status.textContent = 'Guardando borrador…';
+        this.draftTimer = window.setTimeout(() => {
+            const key = this.draftKey();
+            if (!key) return;
+            const draft = Object.fromEntries(
+                [...document.querySelectorAll('#questionsContainer textarea')]
+                    .map(textarea => [textarea.id, textarea.value])
+                    .filter(([, value]) => value.length > 0)
+            );
+            sessionStorage.setItem(key, JSON.stringify(draft));
+            status.textContent = 'Borrador guardado en este navegador';
+        }, 300);
+    }
+
+    restoreDraft() {
+        const key = this.draftKey();
+        if (!key) return;
+        const saved = sessionStorage.getItem(key);
+        if (!saved) return;
+        try {
+            const draft = JSON.parse(saved);
+            Object.entries(draft).forEach(([id, value]) => {
+                const textarea = document.getElementById(id);
+                if (textarea) textarea.value = value;
+            });
+            window.KodexUI.notify('Se recuperó el borrador guardado en este navegador.');
+        } catch (error) {
+            sessionStorage.removeItem(key);
+        }
+    }
+
+    clearDraft() {
+        const key = this.draftKey();
+        if (key) sessionStorage.removeItem(key);
+    }
+
+    updateProgress() {
+        const textareas = [...document.querySelectorAll('#questionsContainer textarea')];
+        const answered = textareas.filter(textarea => textarea.value.trim() !== '').length;
+        const total = textareas.length;
+        document.getElementById('progressLabel').textContent =
+            `${answered} de ${total} respondidas`;
+        document.getElementById('progressBar').style.width =
+            total > 0 ? `${(answered / total) * 100}%` : '0%';
     }
 
     displayGrade(grade) {

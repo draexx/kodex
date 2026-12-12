@@ -98,8 +98,12 @@ class AdminApp {
 
     enterDashboard() {
         document.getElementById('loginBox').style.display = 'none';
+        document.querySelector('.admin-entry').style.display = 'none';
+        document.querySelector('.admin-brand-header').style.display = 'none';
+        document.getElementById('adminWorkspace').style.display = 'flex';
         document.getElementById('sidebar').style.display = 'flex';
         document.getElementById('dashboard').style.display = 'block';
+        document.querySelector('.skip-link').setAttribute('href', '#dashboard');
         this.showSection('materias');
     }
 

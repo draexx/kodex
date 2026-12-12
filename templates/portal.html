@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block title %}KODEX — Evaluación académica{% endblock %}
+{% block body_class %}portal-body{% endblock %}
+
+{% block content %}
+<header class="brand-header">
+    <a class="product-brand" href="/" aria-label="KODEX, inicio">
+        <span class="brand-mark" aria-hidden="true">K</span>
+        <span class="brand-wordmark">KODEX</span>
+    </a>
+    <span class="brand-descriptor">Evaluation workspace</span>
+</header>
+
+<main id="main-content" class="portal-main">
+    <section class="portal-intro" aria-labelledby="portal-title">
+        <p class="eyebrow"><span class="status-dot"></span>Evaluación académica automatizada</p>
+        <h1 id="portal-title">Concentra el trabajo.<br><span>Haz visible el aprendizaje.</span></h1>
+        <p class="portal-lead">
+            Materias, evaluaciones y respuestas en un solo espacio. KODEX mantiene el proceso
+            claro para estudiantes y docentes.
+        </p>
+        <div class="portal-signals" aria-label="Capacidades del sistema">
+            <span>Materias</span>
+            <span>Evaluaciones</span>
+            <span>Revisión asistida</span>
+        </div>
+    </section>
+
+    <section class="portal-access" aria-label="Acceso por perfil">
+        <a href="/exam" class="access-card access-card-student">
+            <span class="card-number" aria-hidden="true">01</span>
+            <span class="access-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 5.5h16v13H4zM8 9h8M8 13h5"/></svg>
+            </span>
+            <div>
+                <p class="access-role">Estudiante</p>
+                <h2>Rendir una evaluación</h2>
+                <p>Ingresa con tu token y consulta tus materias disponibles.</p>
+            </div>
+            <span class="access-link">Continuar <span aria-hidden="true">→</span></span>
+        </a>
+
+        <a href="/admin" class="access-card access-card-teacher">
+            <span class="card-number" aria-hidden="true">02</span>
+            <span class="access-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 7h16M7 4v6M17 4v6M6 20h12M12 10v10M4 14h16"/></svg>
+            </span>
+            <div>
+                <p class="access-role">Docente</p>
+                <h2>Gestionar evaluaciones</h2>
+                <p>Organiza materias, preguntas, estudiantes y correcciones.</p>
+            </div>
+            <span class="access-link">Abrir panel <span aria-hidden="true">→</span></span>
+        </a>
+    </section>
+</main>
+
+<footer class="product-footer">
+    <span>KODEX · Herramientas de evaluación</span>
+    <a href="https://pedrocarranza.com" rel="noopener noreferrer">Desarrollado por Pedro Carranza</a>
+    <a href="/docs">API</a>
+</footer>
+{% endblock %}

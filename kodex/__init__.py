@@ -5,7 +5,7 @@ App factory de Flask. Entry point: app.py (raiz) -> create_app().
 """
 import os
 
-from flask import Flask, send_from_directory, jsonify
+from flask import Flask, send_from_directory, jsonify, render_template
 from flask_cors import CORS
 from flasgger import Swagger
 
@@ -14,7 +14,7 @@ WEB_DIR = os.path.join(BASE_DIR, 'web')
 
 
 def create_app():
-    app = Flask(__name__)
+    app = Flask(__name__, template_folder=os.path.join(BASE_DIR, 'templates'))
     CORS(app, headers=['Content-Type', 'X-Auth-Token', 'X-Admin-Token'])
 
     Swagger(app, config={
@@ -33,20 +33,20 @@ def create_app():
     from .api import bp
     app.register_blueprint(bp)
 
-    STATIC_FILES = {'app.js', 'styles.css', 'admin.js',
+    STATIC_FILES = {'app.js', 'styles.css', 'admin.js', 'ui.js',
                     'kodex-icon.svg', 'pc-monogram.svg'}
 
     @app.route('/')
     def index():
-        return send_from_directory(WEB_DIR, 'portal.html')
+        return render_template('portal.html')
 
     @app.route('/exam')
     def exam():
-        return send_from_directory(WEB_DIR, 'index.html')
+        return render_template('exam.html')
 
     @app.route('/admin')
     def admin():
-        return send_from_directory(WEB_DIR, 'admin.html')
+        return render_template('admin.html')
 
     @app.route('/<path:filename>')
     def static_files(filename):
